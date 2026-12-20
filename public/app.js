@@ -154,13 +154,11 @@ async function ensureAudioUnlocked() {
   }
 }
 
-document.addEventListener('pointerdown', () => {
+// Removing the banner on pointerdown moves the controls before pointerup,
+// so the first click never reaches the button that was pressed.
+document.addEventListener('click', () => {
   ensureAudioUnlocked().catch(() => {});
-}, { once: true });
-
-audioUnlockBtn.addEventListener('click', () => {
-  ensureAudioUnlocked().catch(() => {});
-});
+}, { once: true, capture: true });
 
 async function refreshMidiOutputs() {
   const outputs = await audio.listMidiOutputs();
