@@ -54,7 +54,7 @@ Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads
 
 New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E minor. Existing saves still load first. Undo the first load for an empty canvas or choose the song from Presets. Electric Hip Hop remains available as a preset.
 
-For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. Longer requests and edits during a pending composer turn follow the normal queue.
+For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. “Slow the beat down a little bit” reduces the tempo by 4 BPM. “Speed it up” raises it by 8 BPM. You can also specify an exact tempo, such as “set the tempo to 124 BPM”. Compound requests and edits during a pending composer turn follow the normal queue.
 
 ## Controls & Keyboard Shortcuts
 

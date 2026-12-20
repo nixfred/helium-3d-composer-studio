@@ -151,6 +151,34 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     }
   });
 
+  it('interprets spoken tempo changes relative to the current beat with undo', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session);
+    const send = words => bridge.sendVoicePrompt(words, { quickVoice: true });
+    session.sessionControl({ bpm: 128 });
+    const reply = await send('Slow the beat down a little bit.');
+    assert.equal(reply.direct, true);
+    assert.equal(reply.response, 'Tempo 124 BPM.');
+    assert.equal(session.state.bpm, 124);
+    assert.deepEqual(session.streamLog.at(-2).intent, { action: 'session.control', bpm: 124 });
+    session.undo();
+    assert.equal(session.state.bpm, 128);
+    for (const [words, expected] of [
+      ['Please slow down the music a bit.', 124], ['A little faster.', 128],
+      ['Slow it down by 5 BPM.', 123], ['Speed it up!', 131],
+      ['Set the tempo to 198 BPM.', 198], ['Speed the beat up a little.', 200],
+      ['Change the tempo to 51.', 51], ['A little slower.', 50],
+    ]) {
+      assert.equal((await send(words)).direct, true);
+      assert.equal(session.state.bpm, expected, words);
+    }
+    assert.equal(bridge.proc, null);
+    for (const words of ['Do not slow down', 'Slow down and add bass', 'Slow down?', 'Tempo 250',
+      'Change the tempo to -5', 'Slow down 0 bpm', 'Slow the kick down', 'All that we can do.']) {
+      assert.equal(bridge.quickControl(words), null, words);
+    }
+  });
+
   it('#2: classifies casual chatter accurately without ever dropping musical requests', () => {
     for (const chatter of ['Nice.', "That's sick.", 'Whoa', 'Cool!', 'Yeah', 'Hold on', 'Love it', '   ']) {
       assert.equal(isCasualChatter(chatter), true, `Expected "${chatter}" to be casual chatter`);

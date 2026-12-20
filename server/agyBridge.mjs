@@ -85,6 +85,28 @@ const CHATTER_PHRASES = new Set([
   'thanks',
 ]);
 
+function tempoTarget(command, current) {
+  // Match whole requests only. Let the composer handle compound instructions.
+  const words = command.replace(/^please /, '').replace(/,? please$/, '');
+  const absolute = /^(?:set |change )?(?:the )?tempo (?:to )?(\d{2,3})(?: bpm)?$/.exec(words);
+  if (absolute) {
+    const target = Number(absolute[1]);
+    return target >= 50 && target <= 200 ? target : null;
+  }
+  const normalized = words
+    .replace(/^(a little bit|a little|a bit|slightly) (faster|slower)$/, '$2 $1')
+    .replace(/^(slow|speed) (?:it|the (?:beat|music|song|track|tempo)) (down|up)\b/, '$1 $2')
+    .replace(/^(slow down|speed up) the (?:beat|music|song|track|tempo)\b/, '$1');
+  const match = /^(slow down|slower|speed up|faster)(?: (a little bit|a little|a bit|slightly|(?:by )?(\d{1,2}) bpm))?$/.exec(normalized);
+  if (!match) return null;
+  const step = match[3] ? Number(match[3]) : match[2] ? 4 : 8;
+  if (step) {
+    const delta = match[1].startsWith('slow') ? -step : step;
+    return Math.max(50, Math.min(200, current + delta));
+  }
+  return null;
+}
+
 export function isCasualChatter(transcript) {
   const raw = String(transcript || '').trim();
   if (!raw) return true;
@@ -412,7 +434,14 @@ export class AgyBridge {
   // Preserve the current patches. Leave qualifiers and multi-part edits to agy.
   quickControl(transcript) {
     const command = String(transcript).trim().toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ');
-    const { tracks } = this.session.state;
+    const { tracks, bpm } = this.session.state;
+    const target = tempoTarget(command, bpm);
+    if (target !== null) {
+      return () => {
+        if (bpm !== target) this.session.sessionControl({ bpm: target });
+        return `Tempo ${target} BPM.`;
+      };
+    }
     if (/^(?:play|start|resume|pause|stop)(?: (?:the |your )?(?:music|song|track|playback))?$/.test(command)) {
       const playing = !/^(pause|stop)/.test(command);
       return () => {
