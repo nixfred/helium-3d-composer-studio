@@ -52,6 +52,8 @@ For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a
 
 Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.
 
+On first launch the studio starts with **Electric Hip Hop**, a 94 BPM loop in F minor. Existing projects, including saved empty sessions, still restore first. Choose the preset again from the Presets menu, or undo the initial load for a blank canvas.
+
 ## Controls & Keyboard Shortcuts
 
 - Press **Space** or **M** once to listen, then speak naturally. Pause for about one second between ideas. The mic stays active between commands, including while the previous request is processing. Press the same key again to finish speaking and switch the mic off. Text fields accept spaces as usual.

@@ -554,6 +554,17 @@ export function expandProgressionSlots(progression, totalBars = 4, options = {})
 }
 
 export const GROOVE_TEMPLATES = {
+  'hip-hop': {
+    name: 'Electric Hip Hop',
+    swing: 0.28,
+    swingGrid: '16th',
+    humanize: 0.32,
+    jitterMs: 7,
+    snareLaybackMs: 14,
+    hatPushMs: -3,
+    ghostSnares: true,
+    drumFill: true,
+  },
   disco: {
     name: '70s Disco Push',
     swing: 0.16,
@@ -782,6 +793,17 @@ export function generateHarmonyNotes(
           }
         }
       }
+    } else if (s === 'hip-hop') {
+      // Leave space between the keys and the synth response.
+      for (let b = 0; b < barsInSlot; b++) {
+        for (const [offset, length, velocity] of [[0, 1.15, 0.7], [1.75, 0.35, 0.53], [2.5, 0.6, 0.64]]) {
+          const beat = b * 4 + offset;
+          if (beat >= slot.durationBeats) continue;
+          for (const midi of midiNotes) {
+            notes.push(makeNoteEvent(midi, slot.startBeat + beat, Math.min(length, slot.durationBeats - beat), bpm, velocity));
+          }
+        }
+      }
     } else if (s === 'ambient' || s === 'synthwave' || s === 'lofi') {
       // Lush sustained chords per slot
       for (const midi of midiNotes) {
@@ -857,6 +879,18 @@ export function generateBasslineNotes(progression, totalBars, bpm, style = 'disc
           notes.push(makeNoteEvent(step.midi, st, step.dur, bpm, step.vel));
         }
       }
+    } else if (s === 'hip-hop') {
+      for (let b = 0; b < barsInSlot; b++) {
+        const alternate = Math.floor(slot.startBeat / 4 + b) % 2;
+        const hits = alternate
+          ? [[0, root, 1.3], [1.5, fifth, 0.4], [2.25, root, 0.85], [3.5, oct, 0.32]]
+          : [[0, root, 1.4], [1.75, oct, 0.32], [2.5, root, 0.83], [3.75, fifth, 0.2]];
+        for (const [offset, midi, duration] of hits) {
+          const beat = b * 4 + offset;
+          if (beat >= slot.durationBeats) continue;
+          notes.push(makeNoteEvent(midi, slot.startBeat + beat, Math.min(duration, slot.durationBeats - beat), bpm, offset ? 0.78 : 0.93));
+        }
+      }
     } else if (s === 'house' || s === 'techno') {
       const steps = [
         { beat: 0.5, midi: root, dur: 0.45, vel: 0.9 },
@@ -898,6 +932,17 @@ export function generateArpNotes(progression, totalBars, bpm, style = 'disco', o
 
   for (const slot of slots) {
     const baseTones = slot.parsed.midiNotes.map((n) => n + octaveShift * 12);
+    if (style === 'hip-hop') {
+      for (let bar = 0; bar < slot.durationBeats; bar += 4) {
+        const answer = Math.floor((slot.startBeat + bar) / 4) % 2;
+        const motif = answer ? [[0.75, 2], [1.25, 1], [3, 0]] : [[1.25, 0], [1.5, 2], [3.25, 1], [3.5, 2]];
+        for (const [offset, tone] of motif) {
+          if (bar + offset >= slot.durationBeats) continue;
+          notes.push(makeNoteEvent(baseTones[tone % baseTones.length], slot.startBeat + bar + offset, 0.23, bpm, 0.65));
+        }
+      }
+      continue;
+    }
     const ladder = [...baseTones, baseTones[0] + 12, ...baseTones.slice().reverse()];
     let stepIdx = 0;
     for (let offset = 0; offset < slot.durationBeats - 0.001; offset += stepSize) {
@@ -931,7 +976,25 @@ export function generateDrumNotes(totalBars, bpm, style = 'disco', grooveOpts = 
     const base = bar * 4;
     const isTurnaroundBar = wantFill && ((bar + 1) % 4 === 0 || (totalBars < 4 && bar === totalBars - 1));
 
-    if (s === 'disco' || s === 'house') {
+    if (s === 'hip-hop') {
+      const kicks = bar % 2 ? [0, 1.5, 2.25, 3.5] : [0, 0.75, 1.75, 2.5];
+      for (const offset of kicks) {
+        if (isTurnaroundBar && offset >= 3) continue;
+        notes.push(makeNoteEvent(36, base + offset, 0.25, bpm, offset === 0 ? 0.99 : 0.86));
+      }
+      for (const offset of [1, 3]) {
+        if (!isTurnaroundBar || offset < 3) notes.push(makeNoteEvent(38, base + offset, 0.2, bpm, 0.91));
+        notes.push(makeNoteEvent(39, base + offset, 0.18, bpm, 0.65));
+      }
+      if (wantGhosts) notes.push(makeNoteEvent(38, base + 2.75, 0.1, bpm, 0.29));
+      for (let step = 0; step < (isTurnaroundBar ? 12 : 16); step += 2) {
+        notes.push(makeNoteEvent(step === 14 ? 46 : 42, base + step / 4, 0.14, bpm, step % 4 ? 0.42 : 0.63));
+      }
+      // A short hat roll leads into each second backbeat.
+      if (bar % 2) for (const offset of [2.625, 2.75, 2.875]) {
+        notes.push(makeNoteEvent(42, base + offset, 0.09, bpm, 0.48));
+      }
+    } else if (s === 'disco' || s === 'house') {
       // Four-on-the-floor kick
       for (let b = 0; b < 4; b++) {
         notes.push(makeNoteEvent(36, base + b, 0.25, bpm, b === 0 ? 0.98 : 0.93));

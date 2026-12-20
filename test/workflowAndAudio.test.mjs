@@ -212,9 +212,31 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(engine.nextStepTime, 0.625);
   });
 
-  it('#14: supports all 5 starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
+  it('loads an editable hip hop groove without losing the previous song', () => {
+    const session = new StudioSession();
+    session.generateHarmony();
+    const piano = structuredClone(session.state.tracks.harmony);
+    session.saveTake({ name: 'Piano' });
+    assert.equal(session.loadPreset('electric-hip-hop').ok, true);
+    const { style, bpm, tracks, bars } = session.state;
+    assert.equal(style, 'hip-hop');
+    assert.equal(bpm, 94);
+    assert.equal(tracks.drums.fx.drumKit, '909');
+    assert.ok(tracks.drums.notes.some(n => n.midi === 36 && n.startBeat % 1 > 0.2));
+    assert.ok(tracks.drums.notes.some(n => n.midi === 39));
+    assert.equal(tracks.bass.inst, 'synth_bass');
+    assert.equal(tracks.harmony.inst, 'fm_rhodes');
+    for (const track of Object.values(tracks)) {
+      assert.ok(track.notes.length > 0);
+      assert.ok(track.notes.every(n => n.startBeat >= 0 && n.startBeat < bars * 4 && n.durationBeats > 0));
+    }
+    session.restoreTake({ name: 'Piano' });
+    assert.deepEqual(session.state.tracks.harmony, piano);
+  });
+
+  it('#14: supports all starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
     const presets = listStarterPresets();
-    assert.equal(presets.length, 5);
+    assert.equal(presets.length, 6);
 
     const session = new StudioSession();
     for (const p of presets) {

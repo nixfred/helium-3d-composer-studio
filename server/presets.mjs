@@ -2,6 +2,47 @@
 
 export const STARTER_PRESETS = [
   {
+    id: 'electric-hip-hop',
+    name: 'Electric Hip Hop',
+    description: 'Swung 909 drums, sub bass, electric keys and a syncopated synth hook',
+    key: 'F minor',
+    bpm: 94,
+    bars: 4,
+    style: 'hip-hop',
+    voicing: 'close',
+    swing: 0.28,
+    humanize: 0.32,
+    drumFill: true,
+    progression: [
+      { chord: 'Fm9', bars: 1 },
+      { chord: 'Dbmaj7', bars: 1 },
+      { chord: 'Abmaj7', bars: 1 },
+      { chord: 'C7', bars: 1 },
+    ],
+    visuals: {
+      palette: 'purple_blue', showGoldDiscs: false, showBlockClusters: true,
+      tunnelSpeed: 0.88, coreGlow: 0.82,
+    },
+    tracks: {
+      drums: {
+        role: 'drums', inst: 'disco_drums', gain: 0.85,
+        fx: { drumKit: '909', filterCutoff: 10500, reverb: 0.09, delay: 0, drive: 0.12 },
+      },
+      bass: {
+        role: 'bass', inst: 'synth_bass', gain: 0.76,
+        fx: { filterCutoff: 980, drive: 0.21, eqLow: 1.5, sidechain: 0.38, reverb: 0.04, delay: 0 },
+      },
+      harmony: {
+        role: 'harmony', inst: 'fm_rhodes', gain: 0.55, pan: -0.12,
+        fx: { filterCutoff: 4100, chorus: 0.32, reverb: 0.24, delay: 0.12, eqLow: -3 },
+      },
+      hook: {
+        role: 'arp', inst: 'sparkle_arp', gain: 0.37, pan: 0.16,
+        fx: { filterCutoff: 5400, reverb: 0.26, delay: 0.32, octave: 1 },
+      },
+    },
+  },
+  {
     id: 'disco-d-minor',
     name: '70s Disco in D minor',
     description: 'Four-on-the-floor disco groove, Dm7 → Fmaj7 → G, octave bass & sparkling arp',
