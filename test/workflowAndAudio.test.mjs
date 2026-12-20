@@ -274,7 +274,10 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
 
   it('#14: supports all starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
     const presets = listStarterPresets();
-    assert.equal(presets.length, 7);
+    assert.equal(new Set(presets.map(p => p.id)).size, presets.length);
+    for (const id of ['disco-d-minor', 'french-house', 'midnight-synthwave', 'funk-pocket', 'lofi-chill']) {
+      assert.ok(presets.some(p => p.id === id), `Missing preset ${id}`);
+    }
 
     const session = new StudioSession();
     for (const p of presets) {

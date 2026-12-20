@@ -1,6 +1,8 @@
 // Streamable HTTP MCP Server for Helium · 3D Composer Studio
 // Implements MCP JSON-RPC 2.0 over HTTP POST /mcp (spec 2025-03-26)
 
+import { listStarterPresets } from './presets.mjs';
+
 const PROTOCOL_VERSION = '2025-03-26';
 
 export const DAW_TOOLS = [
@@ -492,7 +494,7 @@ export const DAW_TOOLS = [
   {
     name: 'session_load_preset',
     description:
-      'Load one of the curated Starter Jam Presets (afterhours-techno, electric-hip-hop, disco-d-minor, french-house, midnight-synthwave, funk-pocket, lofi-chill).',
+      `Load one of the curated Starter Jam Presets (${listStarterPresets().map(p => p.id).join(', ')}).`,
     inputSchema: {
       type: 'object',
       properties: {
