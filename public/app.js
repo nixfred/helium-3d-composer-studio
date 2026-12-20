@@ -46,6 +46,7 @@ const voiceHeard = document.getElementById('voice-heard');
 
 function displayVoiceStatus(speaking, pending) {
   const active = ears.speechActive;
+  audio.setSpeechDucking(Boolean(speaking && active));
   const stateLabel = active ? (speaking ? 'Hearing you' : 'Listening') : 'Mic off';
   const next = stateLabel + (pending ? ` · ${pending} pending` : '');
   if (voiceActivity.textContent !== next) voiceActivity.textContent = next;

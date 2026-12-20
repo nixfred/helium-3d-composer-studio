@@ -146,6 +146,19 @@ export class StudioAudioEngine {
     if (this.state) this._syncAllTrackBusses();
   }
 
+  // Reduce the studio's own speaker output only during a spoken command.
+  // Leave individual track gains, MIDI, vocal takes and export levels alone.
+  setSpeechDucking(speaking) {
+    if (!this.masterGain || this.ducking === speaking) return;
+    this.ducking = speaking;
+    const gain = this.masterGain.gain;
+    const now = this.ctx.currentTime;
+    // Another phrase may start while the previous release is still ramping.
+    if (speaking && this.preSpeechGain == null) this.preSpeechGain = gain.value;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(speaking ? this.preSpeechGain * 0.28 : this.preSpeechGain, now, speaking ? 0.025 : 0.14);
+  }
+
   _setupMasterGraph(ctx) {
     // Master glue compressor -> soft ceiling limiter -> masterGain -> analyser -> destination
     this.compressor = ctx.createDynamicsCompressor();
@@ -164,6 +177,7 @@ export class StudioAudioEngine {
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = 0.84;
+    this.ducking = false;
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 256;

@@ -36,6 +36,27 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(engine.vocalBuffer, null);
   });
 
+  it('rejects very short fragments while accepting quiet commands', async () => {
+    const { hasSustainedInput } = await import('../public/ears.js');
+    const quiet = Array(30).fill({ rms: 0.001, ms: 32 });
+    const short = Array(4).fill({ rms: 0.2, ms: 32 });
+    assert.equal(hasSustainedInput([...quiet, ...short, ...quiet]), false);
+    assert.equal(hasSustainedInput([...quiet, ...Array(7).fill({ rms: 0.009, ms: 32 })]), true);
+  });
+
+  it('ducks the local mix once per phrase and restores its original level', () => {
+    const engine = new StudioAudioEngine();
+    const targets = [];
+    engine.ctx = { currentTime: 1 };
+    engine.masterGain = { gain: {
+      value: 0.5, cancelScheduledValues() {},
+      setTargetAtTime(value) { targets.push(value); this.value = value; },
+    } };
+    engine.ducking = false;
+    for (const speaking of [false, true, true, false, false]) engine.setSpeechDucking(speaking);
+    assert.deepEqual(targets, [0.14, 0.5]);
+  });
+
   it('schedules both MIDI messages on the original device at the exact swung note time', () => {
     const engine = new StudioAudioEngine();
     engine.ctx = { currentTime: 1 };

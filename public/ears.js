@@ -188,6 +188,19 @@ async function encodeCommand(frames, rate) {
   return new Blob([encodeAudioBufferToWav(rendered)], { type: 'audio/wav' });
 }
 
+// A click or a clipped syllable followed by silence can sound like a whole
+// word to the recognizer. Measure active time, not the padded clip length.
+export function hasSustainedInput(levels) {
+  let peak = 0;
+  for (const frame of levels) peak = Math.max(peak, frame.rms);
+  const floor = Math.max(0.002, peak * 0.04);
+  let activeMs = 0;
+  for (const { rms, ms } of levels) {
+    if (rms >= floor) activeMs += ms;
+  }
+  return activeMs >= 160;
+}
+
 export class StudioEars {
   constructor({
     onVoiceAudio,
@@ -314,6 +327,13 @@ export class StudioEars {
   }
 
   queueCommand(frames, rate) {
+    const levels = frames.map(frame => ({
+      rms: computeFrameStats(frame).rms, ms: frame.length * 1000 / rate,
+    }));
+    if (!hasSustainedInput(levels)) {
+      this.onInterim('Too little speech. Try the full command again.');
+      return;
+    }
     if (this.commands.length >= 6) {
       this.onInterim('Voice queue full. Please repeat the last command when the queue clears.');
       return;
