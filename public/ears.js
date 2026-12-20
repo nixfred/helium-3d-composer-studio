@@ -211,8 +211,10 @@ export class StudioEars {
     onHumFinished,
     onVocalStatus,
     onVocalFinished,
+    getMicFilter = () => true,
     getBpm,
   }) {
+    this.getMicFilter = getMicFilter;
     this.onVoiceAudio = onVoiceAudio || (() => {});
     this.onLevel = onLevel || (() => {});
     this.onInterim = onInterim || (() => {});
@@ -272,8 +274,11 @@ export class StudioEars {
       if (this.listener !== session) return;
       await ctx.audioWorklet.addModule(import.meta.url);
       if (this.listener !== session) return;
+      const filtered = this.getMicFilter();
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        // With suppression off, auto-gain can amplify room noise through
+        // the pauses between commands. Keep the two settings together.
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: filtered, autoGainControl: filtered },
       });
       if (this.listener !== session) {
         stream.getTracks().forEach((track) => track.stop());

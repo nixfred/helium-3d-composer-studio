@@ -102,6 +102,10 @@
           </div>
 
           <form id="prompt-form" class="input-bar">
+            <select id="mic-filter" class="mic-btn" aria-label="Command mic processing" title="Natural mic keeps soft consonants. Filtered mic boosts quiet voices and suppresses background noise. Both use echo cancellation. Stop listening to switch.">
+              <option value="filtered">Filtered mic</option>
+              <option value="natural" selected>Natural mic</option>
+            </select>
             <button type="button" id="btn-mic" class="mic-btn" title="Start continuous voice commands (Space or M)" aria-keyshortcuts="Space M" aria-pressed="false">
               Listen · Space
             </button>

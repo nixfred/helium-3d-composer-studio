@@ -455,6 +455,11 @@ body.projection-mode .studio-drawer {
   color: #64748b;
 }
 
+#mic-filter {
+  color-scheme: dark;
+  padding-inline: 7px;
+}
+
 .mic-btn {
   display: inline-flex;
   align-items: center;

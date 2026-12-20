@@ -33,6 +33,14 @@ const btnProject = document.getElementById('btn-project');
 const btnSetup = document.getElementById('btn-setup');
 const btnClear = document.getElementById('btn-clear');
 const btnMic = document.getElementById('btn-mic');
+const micFilter = document.getElementById('mic-filter');
+try {
+  const saved = localStorage.getItem('helium.commandMic');
+  if (saved === 'natural' || saved === 'filtered') micFilter.value = saved;
+} catch { /* Storage is optional in private browsing. */ }
+micFilter.addEventListener('change', () => {
+  try { localStorage.setItem('helium.commandMic', micFilter.value); } catch { /* Session only. */ }
+});
 const btnHum = document.getElementById('btn-hum');
 const btnVocal = document.getElementById('btn-vocal');
 const modelSelect = document.getElementById('model-select');
@@ -552,6 +560,7 @@ function updateStatusPill() {
 
 // Dual-Path Ears (Talk Audio -> Gemini Helium Native Audio + Hum-to-MIDI)
 const ears = new StudioEars({
+  getMicFilter: () => micFilter.value === 'filtered',
   getBpm: () => state?.bpm || 122,
   onVoiceAudio: async (blob, durationMs, signal) => {
     const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
@@ -572,6 +581,7 @@ const ears = new StudioEars({
     interimCaption.textContent = text || '';
   },
   onSpeechStatus: (active, label) => {
+    micFilter.disabled = active || Boolean(ears.listener);
     syncMicControls();
     btnMic.classList.toggle('live', active);
     btnMic.textContent = active ? 'Stop · Space' : ears.listener ? 'Cancel · Space' : 'Listen · Space';
