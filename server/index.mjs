@@ -58,6 +58,7 @@ const agyBridge = new AgyBridge(session, {
   cwd: ROOT_DIR,
   model: DEFAULT_MODEL,
   chatterFilter: localCfg.chatterFilter !== false,
+  allowDawTools: localCfg.allowDawTools,
 });
 
 function serveFile(res, filePath) {

@@ -1,5 +1,5 @@
 // Local environment preflight & configuration helper for Helium · 3D Composer Studio
-// Stores only non-secret local binary path / model preference in gitignored `.studio-config.json`.
+// Non-secret host preferences live in gitignored `.studio-config.json`.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,9 +26,10 @@ export function loadLocalConfig(rootDir) {
       model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
       sttMode: ALLOWED_STT_MODES.has(parsed.sttMode) ? parsed.sttMode : 'auto',
       chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
+      allowDawTools: parsed.allowDawTools === true,
     };
   } catch {
-    return { agyBin: '', model: '', sttMode: 'auto', chatterFilter: true };
+    return { agyBin: '', model: '', sttMode: 'auto', chatterFilter: true, allowDawTools: false };
   }
 }
 
@@ -39,6 +40,8 @@ export function saveLocalConfig(rootDir, patch) {
     model: typeof patch.model === 'string' ? patch.model.trim() : current.model,
     sttMode: ALLOWED_STT_MODES.has(patch.sttMode) ? patch.sttMode : current.sttMode,
     chatterFilter: typeof patch.chatterFilter === 'boolean' ? patch.chatterFilter : current.chatterFilter,
+    // Only the host operator can opt in. Never accept grants from a setup request.
+    allowDawTools: current.allowDawTools,
   };
   fs.writeFileSync(getConfigPath(rootDir), JSON.stringify(next, null, 2) + '\n', 'utf8');
   return next;

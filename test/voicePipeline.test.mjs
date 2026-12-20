@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { StudioSession } from '../server/session.mjs';
+import { DAW_TOOLS } from '../server/mcp.mjs';
+import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
 import { computeFrameStats, detectPitchHz, StudioEars } from '../public/ears.js';
@@ -246,5 +249,36 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     );
     assert.ok(steps.some((s) => s.phase === 'turn_done'));
     assert.equal(session.activePromptEventId, null);
+  });
+});
+
+describe('Session-scoped studio permissions', () => {
+  it('requires explicit opt-in and only grants the individual studio tools', () => {
+    const session = new StudioSession();
+    for (const allowDawTools of [undefined, false, 'true']) {
+      const args = new AgyBridge(session, { allowDawTools })._launchArgs();
+      assert.ok(!args.includes('--settings'));
+    }
+    const args = new AgyBridge(session, { allowDawTools: true })._launchArgs();
+    assert.ok(!args.includes('--dangerously-skip-permissions'));
+    const index = args.indexOf('--settings');
+    assert.ok(index >= 0);
+    const settings = JSON.parse(args[index + 1]);
+    const allow = DAW_TOOLS.map(({ name }) => `mcp(helium-daw_helium-daw/${name})`);
+    assert.deepEqual(settings, { permissions: { allow } });
+  });
+
+  it('preserves the host preference across setup requests without accepting a grant', (t) => {
+    let file = '{}';
+    t.mock.method(fs, 'readFileSync', () => file);
+    t.mock.method(fs, 'writeFileSync', (_path, data) => { file = data; });
+    assert.equal(loadLocalConfig('.').allowDawTools, false);
+    saveLocalConfig('.', { allowDawTools: true });
+    assert.equal(JSON.parse(file).allowDawTools, false);
+    file = '{"allowDawTools":"true"}';
+    assert.equal(loadLocalConfig('.').allowDawTools, false);
+    file = '{"allowDawTools":true}';
+    saveLocalConfig('.', { model: 'gemini-helium-low', allowDawTools: false });
+    assert.equal(loadLocalConfig('.').allowDawTools, true);
   });
 });

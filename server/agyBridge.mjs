@@ -5,6 +5,17 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
+// agy names workspace MCP servers <plugin>_<server>. Keep this list explicit:
+// adding a tool to the server must not automatically grant it permission.
+const SESSION_TOOLS = [
+  'session_get_state', 'compose_generate_harmony', 'compose_set_style',
+  'compose_set_progression', 'compose_generate_bassline', 'compose_generate_arp',
+  'compose_generate_drums', 'compose_set_patch', 'transcribe_vocal_melody',
+  'session_control', 'session_undo', 'session_redo', 'session_save_take',
+  'session_restore_take', 'compose_create_section', 'compose_set_arrangement',
+  'compose_switch_section', 'session_export', 'session_load_preset',
+];
+
 const ALLOWED_MODELS = new Set([
   'gemini-helium-low',
   'gemini-helium-medium',
@@ -101,12 +112,13 @@ export function isCasualChatter(transcript) {
 }
 
 export class AgyBridge {
-  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true } = {}) {
+  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true, allowDawTools = false } = {}) {
     this.session = session;
     this.cwd = cwd;
     this.agyBin = agyBin || 'agy';
     this.model = ALLOWED_MODELS.has(model) ? model : 'gemini-helium-low';
     this.chatterFilter = chatterFilter !== false;
+    this.allowDawTools = allowDawTools === true;
     this.proc = null;
     this.queue = [];
     this.inFlight = null;
@@ -117,6 +129,21 @@ export class AgyBridge {
 
   isStarting() {
     return this.starting;
+  }
+
+  _launchArgs() {
+    const args = [
+      '--model', this.model,
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--disable-slash-commands',
+    ];
+    if (this.allowDawTools) {
+      // A non-interactive session cannot answer an MCP confirmation prompt.
+      const allow = SESSION_TOOLS.map((name) => `mcp(helium-daw_helium-daw/${name})`);
+      args.push('--settings', JSON.stringify({ permissions: { allow } }));
+    }
+    return args;
   }
 
   start() {
@@ -134,17 +161,7 @@ export class AgyBridge {
       lastError: null,
     });
 
-    const args = [
-      '--model',
-      this.model,
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--disable-slash-commands',
-    ];
-
-    const proc = spawn(this.agyBin, args, {
+    const proc = spawn(this.agyBin, this._launchArgs(), {
       cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: process.env,
