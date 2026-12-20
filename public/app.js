@@ -173,6 +173,7 @@ function connectWs() {
     }
 
     if (msg.type === 'state') {
+      if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
       audio.updateState(state);
       visualizer?.updateVisualState(state.visuals);
@@ -203,6 +204,7 @@ function connectWs() {
   };
 
   ws.onclose = () => {
+    cancelVocalCountIn();
     statusDot.className = 'status-dot';
     statusText.textContent = 'Reconnecting to studio server…';
     setTimeout(connectWs, 1500);
@@ -348,7 +350,7 @@ function renderTracks() {
     empty.className = 'track-card';
     empty.innerHTML = `
       <div class="track-name">No tracks yet</div>
-      <div class="track-meta">Click a phrase chip, speak into the mic, or type to start jamming with Gemini Helium.</div>
+      <div class="track-meta">Choose Voice command (M) and say “Add a disco beat” or type a request below.</div>
     `;
     tracksRail.appendChild(empty);
     return;
@@ -356,6 +358,9 @@ function renderTracks() {
 
   for (const tr of tracks) {
     const card = document.createElement('div');
+    const meta = tr.role === 'vocals'
+      ? (audio.vocalBuffer ? 'This tab' : 'No local audio')
+      : `${tr.notes?.length || 0} notes · ch ${tr.midiChannel}`;
     card.className = `track-card${tr.muted ? ' muted' : ''}`;
     card.innerHTML = `
       <div class="track-row">
@@ -363,8 +368,8 @@ function renderTracks() {
         <button class="mute-btn">${tr.muted ? 'UNMUTE' : 'MUTE'}</button>
       </div>
       <div class="track-row">
-        <span class="track-inst">${escapeHtml(tr.inst)}</span>
-        <span class="track-meta">${tr.notes?.length || 0} notes · ch ${tr.midiChannel}</span>
+        <span class="track-inst">${tr.role === 'vocals' ? 'Vocal loop' : escapeHtml(tr.inst)}</span>
+        <span class="track-meta">${escapeHtml(meta)}</span>
       </div>
     `;
     card.querySelector('.mute-btn').addEventListener('click', () => {
@@ -466,8 +471,9 @@ const ears = new StudioEars({
     interimCaption.textContent = text || '';
   },
   onSpeechStatus: (active, label) => {
+    syncMicControls();
     btnMic.classList.toggle('live', active);
-    btnMic.textContent = active ? '⏹ Send Voice' : '🎙 Talk';
+    btnMic.textContent = active ? 'Send command' : 'Voice command';
     if (!active && label && label !== 'Mic off') {
       interimCaption.textContent = label;
     }
@@ -490,8 +496,9 @@ const ears = new StudioEars({
     }, 3500);
   },
   onVocalStatus: (active, label) => {
+    syncMicControls();
     btnVocal.classList.toggle('live', active);
-    btnVocal.textContent = active ? '⏹ Stop Vocal' : '🎤 Vocal';
+    btnVocal.textContent = active ? 'Finish loop' : 'Record loop';
     if (label) interimCaption.textContent = label;
     updateStatusPill();
   },
@@ -504,7 +511,7 @@ const ears = new StudioEars({
         tool: 'vocals_register_take',
         args: { bars, latencyCompMs: 45 },
       });
-      interimCaption.textContent = `🎤 Vocal take (${bars} bars) looping live with FX rack!`;
+      interimCaption.textContent = '🎤 Loop recorded. Use MUTE on the vocals track to silence playback.';
       setTimeout(() => {
         if (interimCaption.textContent.startsWith('🎤')) interimCaption.textContent = '';
       }, 4000);
@@ -514,43 +521,88 @@ const ears = new StudioEars({
   },
 });
 
-btnMic.addEventListener('click', async () => {
-  await ensureAudioUnlocked();
-  ears.toggleSpeech();
-});
+const idleVocalLabel = btnVocal.textContent.trim();
+let countIn = null;
+let micOpening = false;
 
-btnHum.addEventListener('click', async () => {
-  await ensureAudioUnlocked();
+function syncMicControls() {
+  btnMic.disabled = micOpening || ears.vocalActive || ears.humActive;
+  btnHum.disabled = micOpening || ears.vocalActive || ears.speechActive;
+  btnVocal.disabled = micOpening || ears.speechActive || ears.humActive;
+}
+
+function cancelVocalCountIn() {
+  if (!countIn) return false;
+  countIn.abort();
+  countIn = null;
+  audio.cancelCountIn();
+  ears.stopVocalCapture(false);
+  btnVocal.textContent = idleVocalLabel;
+  btnVocal.classList.remove('live');
+  interimCaption.textContent = 'Count-in cancelled';
+  return true;
+}
+
+async function toggleMicMode(toggle) {
+  cancelVocalCountIn();
+  micOpening = true;
+  syncMicControls();
   try {
-    const active = await ears.toggleHum();
-    btnHum.classList.toggle('hum-live', active);
-    btnHum.textContent = active ? '⏹ Stop Hum' : '🎵 Hum';
+    await ensureAudioUnlocked();
+    await toggle();
     updateStatusPill();
   } catch (err) {
     interimCaption.textContent = `Mic error: ${err.message}`;
+  } finally {
+    micOpening = false;
+    syncMicControls();
   }
-});
+}
+
+btnMic.addEventListener('click', () => toggleMicMode(() => ears.toggleSpeech()));
+
+btnHum.addEventListener('click', () => toggleMicMode(async () => {
+  const active = await ears.toggleHum();
+  btnHum.classList.toggle('hum-live', active);
+  btnHum.textContent = active ? 'Finish melody' : 'Hum melody';
+}));
 
 btnVocal.addEventListener('click', async () => {
-  await ensureAudioUnlocked();
+  if (cancelVocalCountIn()) return;
   if (ears.vocalActive) {
     ears.stopVocalCapture(true);
     return;
   }
+  const request = new AbortController();
+  countIn = request;
+  btnVocal.textContent = 'Cancel count-in';
+  btnVocal.classList.add('live');
+  const failed = (err) => {
+    if (request.signal.aborted) return;
+    cancelVocalCountIn();
+    interimCaption.textContent = `Vocal mic error: ${err.message}`;
+  };
   try {
     const bars = state?.bars || 4;
-    await ears.prepareVocalStream();
+    await ensureAudioUnlocked();
+    if (request.signal.aborted) return;
+    await ears.prepareVocalStream(request.signal);
+    if (request.signal.aborted) return;
     if (!state?.playing) {
       sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
     }
-    interimCaption.textContent = `🎤 Count-in (1 bar) before ${bars}-bar vocal take…`;
-    audio.scheduleCountInAndRecord((bpm) => {
-      ears.startVocalCapture({ bars, bpm }).catch((err) => {
-        interimCaption.textContent = `Vocal mic error: ${err.message}`;
-      });
+    interimCaption.textContent = `🎤 After four clicks, your voice will record and repeat for ${bars} bars.`;
+    audio.scheduleCountInAndRecord(async (bpm) => {
+      if (request.signal.aborted) return;
+      try {
+        await ears.startVocalCapture({ bars, bpm });
+        countIn = null;
+      } catch (err) {
+        failed(err);
+      }
     });
   } catch (err) {
-    interimCaption.textContent = `Vocal mic error: ${err.message}`;
+    failed(err);
   }
 });
 
@@ -732,6 +784,7 @@ btnProject.addEventListener('click', toggleProjectionMode);
 statusPill.addEventListener('click', toggleProjectionMode);
 
 btnClear.addEventListener('click', () => {
+  cancelVocalCountIn();
   sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true } });
 });
 
@@ -756,7 +809,7 @@ function renderSetupStatus(info) {
   chkFfmpegDot.className = `chk-dot ${info.ffmpegFound ? 'ok' : 'warn'}`;
   chkFfmpegDetail.textContent = info.ffmpegFound
     ? `Installed: ${info.ffmpegPath}`
-    : 'Not found — 🎵 Hum and text prompts still work; install ffmpeg for 🎙 Talk mic';
+    : 'Install ffmpeg for voice commands. Hum melody and text prompts still work.';
 
   chkSttDot.className = `chk-dot ${info.sttFound ? 'ok' : 'warn'}`;
   chkSttDetail.textContent = info.sttFound
@@ -881,6 +934,8 @@ window.addEventListener('keydown', async (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) {
     return;
   }
+  if (e.repeat && ['m', 'h', 'v'].includes(e.key.toLowerCase())) return;
+  if (e.key === 'Escape' && cancelVocalCountIn()) return;
   if (e.code === 'Space') {
     e.preventDefault();
     btnPlay.click();

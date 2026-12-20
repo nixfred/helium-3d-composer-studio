@@ -345,7 +345,7 @@ body.projection-mode .studio-drawer {
 
 .prompt-dock {
   pointer-events: auto;
-  width: min(760px, 94vw);
+  width: min(850px, 94vw);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -391,6 +391,7 @@ body.projection-mode .studio-drawer {
 
 .input-bar input {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
   outline: none;
@@ -415,10 +416,45 @@ body.projection-mode .studio-drawer {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
-.mic-btn:hover {
+.mic-btn:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+#btn-mic:not(.live) {
+  color: var(--cyan);
+  border-color: rgba(0, 240, 255, 0.58);
+  background: rgba(0, 240, 255, 0.09);
+}
+
+#btn-vocal::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff608a;
+}
+
+@media (max-width: 680px) {
+  .input-bar {
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+  .mic-btn {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 6px;
+  }
+  .input-bar input {
+    flex-basis: 55%;
+  }
+}
+
+.mic-btn:enabled:hover {
   border-color: var(--cyan);
 }
 

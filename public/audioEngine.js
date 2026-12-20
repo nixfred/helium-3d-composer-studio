@@ -105,6 +105,8 @@ export class StudioAudioEngine {
     this.vocalMeta = { bars: 4, latencyCompMs: 45 };
     this.activeVocalSource = null;
     this.pendingCountInCallback = null;
+    this.countInTimer = null;
+    this.countInClicks = [];
 
     // Sample-accurate 16th-note step scheduler
     this.currentStep = 0;
@@ -240,6 +242,10 @@ export class StudioAudioEngine {
 
   clearVocalAudio() {
     this.vocalBuffer = null;
+    this._stopVocalPlayback();
+  }
+
+  _stopVocalPlayback() {
     if (this.activeVocalSource) {
       try {
         this.activeVocalSource.stop();
@@ -249,7 +255,16 @@ export class StudioAudioEngine {
   }
 
   scheduleCountInAndRecord(onRecordStart) {
+    this.cancelCountIn();
     this.pendingCountInCallback = onRecordStart;
+  }
+
+  cancelCountIn() {
+    this.pendingCountInCallback = null;
+    clearTimeout(this.countInTimer);
+    this.countInTimer = null;
+    for (const click of this.countInClicks) click.disconnect();
+    this.countInClicks = [];
   }
 
   async listMidiOutputs() {
@@ -276,6 +291,8 @@ export class StudioAudioEngine {
   // Issue #4: Live mixer/FX edits apply immediately; arrangement changes quantize to boundary
   updateState(newState) {
     if (!newState) return;
+    // A scheduled buffer keeps playing independently of the transport tick.
+    if (!newState.playing) this._stopVocalPlayback();
     if (!this.state) {
       this.state = newState;
       this._syncAllTrackBusses();
@@ -583,6 +600,7 @@ export class StudioAudioEngine {
   }
 
   stopScheduler() {
+    this._stopVocalPlayback();
     if (this.ticker) {
       this.ticker.stop();
       this.ticker = null;
@@ -623,10 +641,14 @@ export class StudioAudioEngine {
         this.pendingCountInCallback = null;
         const secPerBeat = 60 / bpm;
         for (let b = 0; b < 4; b++) {
-          this._playCountInClick(this.nextStepTime + b * secPerBeat, b === 0);
+          this.countInClicks.push(this._playCountInClick(this.nextStepTime + b * secPerBeat, b === 0));
         }
         const startDelayMs = Math.max(0, (this.nextStepTime + 4 * secPerBeat - this.ctx.currentTime) * 1000);
-        setTimeout(() => cb(bpm), startDelayMs);
+        this.countInTimer = setTimeout(() => {
+          this.countInTimer = null;
+          this.countInClicks = [];
+          cb(bpm);
+        }, startDelayMs);
       }
 
       // Schedule vocal AudioBuffer loop on bar 1 (#10)
@@ -704,6 +726,7 @@ export class StudioAudioEngine {
     g.connect(this.masterGain);
     osc.start(time);
     osc.stop(time + 0.06);
+    return osc;
   }
 
   _scheduleVocalLoop(time) {

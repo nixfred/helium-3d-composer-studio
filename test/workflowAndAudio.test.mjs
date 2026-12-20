@@ -11,6 +11,31 @@ import { audibleTracks, encodeAudioBufferToWav, createZipArchive } from '../publ
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Roll Sync, Auto-Save & Presets', () => {
+  it('stops the current vocal loop on pause while keeping the take for playback', () => {
+    const engine = new StudioAudioEngine();
+    const tracks = { vocals: { name: 'vocals', role: 'vocals', notes: [] } };
+    const take = { duration: 8 };
+    const stops = [];
+    engine.updateState({ playing: true, tracks });
+    engine.vocalBuffer = take;
+    engine.activeVocalSource = { stop: (...args) => stops.push(args) };
+    engine.updateState({ playing: true, tracks });
+    assert.deepEqual(stops, []);
+    engine.updateState({ playing: false, tracks });
+    engine.updateState({ playing: false, tracks });
+    assert.deepEqual(stops, [[]]);
+    assert.equal(engine.activeVocalSource, null);
+    assert.equal(engine.vocalBuffer, take);
+
+    engine.updateState({ playing: true, tracks });
+    engine.activeVocalSource = { stop: (...args) => stops.push(args) };
+    engine.stopScheduler();
+    assert.equal(stops.length, 2);
+    assert.equal(engine.vocalBuffer, take);
+    engine.clearVocalAudio();
+    assert.equal(engine.vocalBuffer, null);
+  });
+
   it('schedules both MIDI messages on the original device at the exact swung note time', () => {
     const engine = new StudioAudioEngine();
     engine.ctx = { currentTime: 1 };

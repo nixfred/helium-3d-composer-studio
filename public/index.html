@@ -95,20 +95,20 @@
           </div>
 
           <form id="prompt-form" class="input-bar">
-            <button type="button" id="btn-mic" class="mic-btn" title="Toggle continuous Talk Mic (M)">
-              🎙 Talk
+            <button type="button" id="btn-mic" class="mic-btn" title="Tell Helium what to play. Pause to send or press M again." aria-keyshortcuts="M">
+              Voice command
             </button>
-            <button type="button" id="btn-hum" class="mic-btn" title="Toggle Hum/Sing Pitch Capture (H)">
-              🎵 Hum
+            <button type="button" id="btn-hum" class="mic-btn" title="Hum a melody to turn it into notes (H)" aria-keyshortcuts="H">
+              Hum melody
             </button>
-            <button type="button" id="btn-vocal" class="mic-btn" title="Record loop-aligned vocal audio take with 1-bar count-in (V)">
-              🎤 Vocal
+            <button type="button" id="btn-vocal" class="mic-btn" title="Count four beats, then record and repeat your voice (V)" aria-keyshortcuts="V">
+              Record loop
             </button>
             <input
               id="prompt-input"
               type="text"
               autocomplete="off"
-              placeholder='Speak, hum, or type… e.g. "Let’s bring in a disco bass line"'
+              placeholder='Type a request, e.g. “Add a bass line”'
             />
             <button type="submit" class="send-btn">Send to Helium</button>
           </form>
@@ -186,7 +186,7 @@
           <div class="check-row">
             <span id="chk-ffmpeg-dot" class="chk-dot"></span>
             <div class="check-info">
-              <div class="check-title"><code>ffmpeg</code> (Optional — for native 🎙 Talk audio)</div>
+              <div class="check-title"><code>ffmpeg</code> (for voice commands)</div>
               <div id="chk-ffmpeg-detail" class="check-detail">Checking…</div>
             </div>
           </div>
@@ -241,7 +241,7 @@
             <ol>
               <li>Install Google Antigravity CLI from <code>https://antigravity.google</code></li>
               <li>Sign in from your terminal: <code>agy login</code></li>
-              <li>Optional for Talk Mic: install <code>ffmpeg</code> (<code>sudo apt install ffmpeg</code> / <code>brew install ffmpeg</code>)</li>
+              <li>For voice commands, install <code>ffmpeg</code> (<code>sudo apt install ffmpeg</code> / <code>brew install ffmpeg</code>)</li>
             </ol>
           </div>
 

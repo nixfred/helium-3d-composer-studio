@@ -15,9 +15,10 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 - **Browser Studio Frontend (`public/`)**:
   - **Web Audio Synth Engine + Web MIDI Out (`audioEngine.js`)**: Procedural disco piano, drawbar organ, warm pad, octave disco bass, synth/acid bass, sparkling FM arpeggiator, expressive lead synth, and synthesized 4-on-the-floor drums, plus optional live Web MIDI routing to external DAWs (Ableton, Reaper, FL Studio, etc.).
   - **Three.js 3D Visualizer (`visualizer.js`)**: Neon concentric ring tunnel, rhythm-game cyan MIDI highway lane, floating slabs, waveform dashes, gold discs, block clusters, and pulsing central core.
-  - **Dual-Path Ears (`ears.js`)**:
-    - **Talk (`🎙 Talk` / `M`)**: Universal browser `getUserMedia` + `MediaRecorder` voice capture with live mic meter and automatic silence-to-send; converted locally via `ffmpeg` and heard natively by Gemini Helium in `agy` (works across Chrome, Chromium, Firefox, Brave, and Edge).
-    - **Hum / Sing (`🎵 Hum` / `H`)**: Live autocorrelation pitch-to-MIDI capture streaming `note` / `hz` / `beat` rows into `JSON_STREAM` and transcribing onto `topLine`.
+  - **Microphone modes (`ears.js`)**
+    - **Voice command** uses the browser recorder and sends the clip after a pause. The server converts it with `ffmpeg` for local transcription or Gemini audio.
+    - **Hum melody** uses autocorrelation to detect pitches and transcribe them onto `topLine`.
+    - **Record loop** captures a vocal take for local playback in the recording tab.
 
 ## Prerequisites
 
@@ -42,8 +43,9 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 ## Controls & Keyboard Shortcuts
 
 - `Space` — Play / Pause live loop
-- `M` — Toggle **Talk Mic** (record voice clip → `ffmpeg` → `agy` listens natively → DAW MCP tools; casual chatter like *"That's sick."* is logged without mutating tracks)
-- `H` — Toggle **Hum / Sing** pitch capture (streams live `note` / `hz` / `beat` rows into `JSON_STREAM`, then transcribes onto `topLine` via `lead_synth`)
+- `M` opens **Voice command**. Say “Add a disco beat” and pause, or press M again to send. The recording goes to the command processor.
+- `H` opens **Hum melody**. Hum a tune, then press H again to turn the pitches into notes.
+- `V` starts **Record loop**. After four clicks the studio records your voice and plays it back every loop. Use **MUTE** on the vocals track to silence it. The audio stays in the recording tab.
 - `J` — Toggle `JSON_STREAM` overlay
 - `F` (or click the bottom-center pill) — Toggle full-screen **Projection Mode**
 - **Model Selector** (top bar) — Switch between `gemini-helium-low` (fastest), `gemini-helium-medium`, `gemini-helium-high`, and `gemini-helium-xhigh`

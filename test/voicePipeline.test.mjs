@@ -4,10 +4,53 @@ import { fileURLToPath } from 'node:url';
 import { StudioSession } from '../server/session.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { computeFrameStats, detectPitchHz } from '../public/ears.js';
+import { computeFrameStats, detectPitchHz, StudioEars } from '../public/ears.js';
+import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
   const missingBin = fileURLToPath(new URL('./missing-agy-executable', import.meta.url));
+
+  it('cancels the vocal count-in before or after clicks are scheduled', (t) => {
+    const engine = new StudioAudioEngine();
+    const timers = new Set();
+    t.mock.method(globalThis, 'setTimeout', (fn) => {
+      timers.add(fn);
+      return fn;
+    });
+    t.mock.method(globalThis, 'clearTimeout', (fn) => timers.delete(fn));
+    const clicks = new Set();
+    engine._playCountInClick = (time) => {
+      clicks.add(time);
+      return { disconnect: () => clicks.delete(time) };
+    };
+    engine.ctx = { currentTime: 0 };
+    engine.state = { tracks: {}, playing: true, bpm: 120, bars: 4 };
+    let starts = 0;
+    const record = () => starts++;
+    engine.scheduleCountInAndRecord(record);
+    engine.cancelCountIn();
+    engine._schedulerTick();
+    assert.equal(clicks.size, 0);
+    engine.currentStep = 16;
+    engine.nextStepTime = 0;
+    engine.scheduleCountInAndRecord(record);
+    engine._schedulerTick();
+    assert.equal(clicks.size, 4);
+    engine.cancelCountIn();
+    assert.equal(clicks.size, 0);
+    for (const fire of timers) fire();
+    assert.equal(starts, 0);
+  });
+
+  it('releases a prepared microphone even when no recorder has started', () => {
+    const ears = new StudioEars({});
+    let stopped = 0;
+    ears.vocalStream = { getTracks: () => [{ stop: () => stopped++ }] };
+    ears.stopVocalCapture(false);
+    ears.stopVocalCapture(false);
+    assert.equal(stopped, 1);
+    assert.equal(ears.vocalStream, null);
+  });
 
   it('rejects active and queued prompts on launch failure and releases setup', async () => {
     const session = new StudioSession();

@@ -409,22 +409,28 @@ export class StudioEars {
 
   // === LIVE VOCAL AUDIO RECORDING ALIGNED TO LOOP (#10) ===
 
-  async prepareVocalStream() {
+  async prepareVocalStream(signal) {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       throw new Error('Microphone recording is unavailable in this browser.');
     }
     if (this.speechActive) this.stopSpeech(false);
     if (this.humActive) this.stopHum();
     if (this.vocalStream) return this.vocalStream;
-    this.vocalStream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
     });
-    return this.vocalStream;
+    // Permission may arrive after the user has switched to another mic mode.
+    if (signal?.aborted) {
+      stream.getTracks().forEach((t) => t.stop());
+      return null;
+    }
+    this.vocalStream = stream;
+    return stream;
   }
 
   async startVocalCapture({ bars = 4, bpm = 122 } = {}) {
     if (this.vocalActive) return;
-    const stream = await this.prepareVocalStream();
+    const stream = this.vocalStream || await this.prepareVocalStream();
     const mimeType = pickSupportedRecorderMime();
     this.vocalBars = bars;
     this.vocalChunks = [];
@@ -435,8 +441,8 @@ export class StudioEars {
       if (e.data && e.data.size > 0) this.vocalChunks.push(e.data);
     };
 
-    this.vocalActive = true;
     this.vocalRecorder.start(100);
+    this.vocalActive = true;
     this.onVocalStatus(true, `Recording ${bars}-bar vocal take…`);
 
     const targetMs = Math.round(bars * 4 * (60 / Math.max(50, bpm)) * 1000) + 120;
@@ -444,7 +450,12 @@ export class StudioEars {
   }
 
   stopVocalCapture(commit = true) {
-    if (!this.vocalActive) return;
+    if (!this.vocalActive) {
+      this.vocalStream?.getTracks().forEach((t) => t.stop());
+      this.vocalStream = null;
+      this.vocalRecorder = null;
+      return;
+    }
     this.vocalActive = false;
     if (this.vocalTimer) {
       clearTimeout(this.vocalTimer);
