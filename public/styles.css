@@ -248,6 +248,10 @@ body.projection-mode .studio-drawer {
   overflow-wrap: anywhere;
 }
 
+.json-log .log-card.compact {
+  white-space: normal;
+}
+
 @media (max-height: 820px) {
   .session-meta-block { white-space: normal; }
 }

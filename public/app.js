@@ -388,12 +388,17 @@ function fitLog() {
     const cards = [...jsonLog.children];
     logHistory.textContent = browsingLog ? 'Live' : `History (${cards.length})`;
     logHistory.setAttribute('aria-pressed', String(browsingLog));
-    for (const card of cards) card.hidden = false;
+    for (const card of cards) {
+      card.hidden = false;
+      card.classList.remove('compact');
+    }
     if (browsingLog || !cards.length) return;
     // A live log should never start on the closing brace of an older event.
     // Fit whole cards. One very large payload can scroll inside the panel.
     jsonLog.scrollTop = 0;
     const bottom = jsonLog.getBoundingClientRect().bottom - 8;
+    // Try wrapping the latest event inline before resorting to scrolling.
+    if (cards[0].getBoundingClientRect().bottom > bottom) cards[0].classList.add('compact');
     const firstPartial = cards.findIndex((card, i) => i > 0 && card.getBoundingClientRect().bottom > bottom);
     if (firstPartial >= 0) {
       for (const card of cards.slice(firstPartial)) card.hidden = true;
