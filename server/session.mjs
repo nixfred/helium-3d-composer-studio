@@ -3,12 +3,16 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  beatsToBeatLabel,
   defaultProgressionForKey,
+  formatDur,
   generateHarmonyNotes,
   generateBasslineNotes,
   generateArpNotes,
   generateDrumNotes,
   getGrooveTemplate,
+  midiToHz,
+  midiToNoteName,
   normalizeVoicingStyle,
   quantizeTranscribedNotes,
 } from './musicTheory.mjs';
@@ -42,6 +46,31 @@ const DEFAULT_FX = {
   octave: 0,
 };
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validProgression(progression) {
+  return Array.isArray(progression) && progression.every((chord) =>
+    isRecord(chord) && typeof chord.chord === 'string' && Number.isFinite(chord.bars) && chord.bars > 0);
+}
+
+function validProjectState(state) {
+  if (!isRecord(state) || !isRecord(state.tracks)) return false;
+  if (state.bars !== undefined && !(Number.isFinite(state.bars) && state.bars >= 1 && state.bars <= 16)) return false;
+  if (state.bpm !== undefined && !(Number.isFinite(state.bpm) && state.bpm > 0)) return false;
+  if (state.progression !== undefined && !validProgression(state.progression)) return false;
+  if (state.arrangement !== undefined && (!Array.isArray(state.arrangement) ||
+      !state.arrangement.every((name) => typeof name === 'string'))) return false;
+  if (state.sections !== undefined && (!isRecord(state.sections) ||
+      !Object.values(state.sections).every((s) => isRecord(s) && typeof s.name === 'string' &&
+        validProgression(s.progression) && Number.isFinite(s.bars) && s.bars >= 1 && s.bars <= 16))) return false;
+  return Object.values(state.tracks).every((track) =>
+    isRecord(track) && typeof track.name === 'string' && Array.isArray(track.notes) &&
+    track.notes.every((note) => isRecord(note) && Number.isFinite(note.midi) &&
+      Number.isFinite(note.startBeat) && Number.isFinite(note.durationBeats)));
+}
+
 export class StudioSession extends EventEmitter {
   constructor() {
     super();
@@ -59,6 +88,7 @@ export class StudioSession extends EventEmitter {
       playing: true,
       playMode: 'loop', // 'loop' | 'arrangement'
       activeSection: 'Main',
+      arrangementIndex: -1,
       sections: {},
       arrangement: [],
       progression: [],
@@ -137,6 +167,7 @@ export class StudioSession extends EventEmitter {
       drumFill: this.state.drumFill,
       playMode: this.state.playMode,
       activeSection: this.state.activeSection,
+      arrangementIndex: this.state.arrangementIndex,
       sections: this.state.sections,
       arrangement: this.state.arrangement,
       progression: this.state.progression,
@@ -155,14 +186,29 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  pushHistory(label) {
-    this.undoStack.push({
+  _historyEntry(label, includeTakes) {
+    return {
       id: this.nextSnapshotId++,
       label: String(label || 'Session change'),
       timestamp: Date.now(),
       t: this.elapsedLabel(),
       state: this.captureMusicalState(),
-    });
+      // Project loads replace the take bank. Ordinary edits must leave later saves alone.
+      ...(includeTakes ? { takes: structuredClone(this.takes), nextTakeNumber: this.nextTakeNumber } : {}),
+    };
+  }
+
+  _restoreHistoryEntry(entry, oppositeStack) {
+    oppositeStack.push(this._historyEntry(entry.label, Boolean(entry.takes)));
+    this.applyMusicalState(entry.state);
+    if (entry.takes) {
+      this.takes = entry.takes;
+      this.nextTakeNumber = entry.nextTakeNumber;
+    }
+  }
+
+  pushHistory(label, { includeTakes = false } = {}) {
+    this.undoStack.push(this._historyEntry(label, includeTakes));
     if (this.undoStack.length > this.maxHistoryDepth) {
       this.undoStack.shift();
     }
@@ -735,6 +781,7 @@ export class StudioSession extends EventEmitter {
       this.state.progression = [];
       this.state.sections = {};
       this.state.arrangement = [];
+      this.state.arrangementIndex = -1;
       this.state.playMode = 'loop';
       this.state.activeSection = 'Main';
     } else if (clearTrack && this.state.tracks[clearTrack]) {
@@ -789,14 +836,7 @@ export class StudioSession extends EventEmitter {
     let undoneEntry = null;
     for (let i = 0; i < count; i++) {
       const entry = this.undoStack.pop();
-      this.redoStack.push({
-        id: this.nextSnapshotId++,
-        label: entry.label,
-        timestamp: Date.now(),
-        t: this.elapsedLabel(),
-        state: this.captureMusicalState(),
-      });
-      this.applyMusicalState(entry.state);
+      this._restoreHistoryEntry(entry, this.redoStack);
       undoneEntry = entry;
     }
 
@@ -828,14 +868,7 @@ export class StudioSession extends EventEmitter {
     let redoneEntry = null;
     for (let i = 0; i < count; i++) {
       const entry = this.redoStack.pop();
-      this.undoStack.push({
-        id: this.nextSnapshotId++,
-        label: entry.label,
-        timestamp: Date.now(),
-        t: this.elapsedLabel(),
-        state: this.captureMusicalState(),
-      });
-      this.applyMusicalState(entry.state);
+      this._restoreHistoryEntry(entry, this.undoStack);
       redoneEntry = entry;
     }
 
@@ -856,7 +889,13 @@ export class StudioSession extends EventEmitter {
   }
 
   saveTake({ name, description = '' } = {}) {
-    const cleanName = String(name || '').trim() || `Take ${this.nextTakeNumber++}`;
+    let cleanName = String(name || '').trim();
+    if (!cleanName) {
+      // Imported projects and manually named takes can already own this number.
+      do {
+        cleanName = `Take ${this.nextTakeNumber++}`;
+      } while (this.takes.has(cleanName.toLowerCase()));
+    }
     const key = cleanName.toLowerCase();
     const trackNames = Object.keys(this.state.tracks);
     const summary = `${this.state.session} · ${this.state.bpm} BPM · ${this.state.style} · ${trackNames.length} track${trackNames.length === 1 ? '' : 's'}`;
@@ -961,8 +1000,11 @@ export class StudioSession extends EventEmitter {
     return null;
   }
 
-  _applySectionToLiveState(section) {
+  _applySectionToLiveState(section, index) {
     this.state.activeSection = section.name;
+    this.state.arrangementIndex = Number.isInteger(index) && this.state.arrangement[index] === section.name
+      ? index
+      : this.state.arrangement.indexOf(section.name);
     this.state.bars = section.bars;
     this.state.window = `${section.bars} bars (${section.bars * 4} beats)`;
     if (section.style) this.state.style = section.style;
@@ -1144,6 +1186,7 @@ export class StudioSession extends EventEmitter {
 
     if (resolved.length > 0) {
       this.state.arrangement = resolved;
+      this.state.arrangementIndex = resolved.indexOf(this.state.activeSection);
     }
     if (playMode === 'arrangement' || playMode === 'loop') {
       this.state.playMode = playMode;
@@ -1151,7 +1194,7 @@ export class StudioSession extends EventEmitter {
       this.state.playMode = 'arrangement';
     }
 
-    if (this.state.arrangement.length > 0 && !this.state.sections[this.state.activeSection]) {
+    if (this.state.arrangement.length > 0 && !this.state.arrangement.includes(this.state.activeSection)) {
       this._applySectionToLiveState(this.state.sections[this.state.arrangement[0]]);
     }
 
@@ -1170,7 +1213,7 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  switchSection({ name, playMode, recordHistory = true } = {}) {
+  switchSection({ name, playMode, recordHistory = true, arrangementIndex } = {}) {
     if (playMode === 'loop' || playMode === 'arrangement') {
       this.state.playMode = playMode;
     }
@@ -1196,7 +1239,12 @@ export class StudioSession extends EventEmitter {
       this.pushHistory(`Switch section: ${key}`);
     }
     const section = this.state.sections[key];
-    this._applySectionToLiveState(section);
+    if (!recordHistory && key === this.state.activeSection && this.state.arrangement[arrangementIndex] === key) {
+      // Consecutive repeats only advance transport. Keep any live edits intact.
+      this.state.arrangementIndex = arrangementIndex;
+    } else {
+      this._applySectionToLiveState(section, arrangementIndex);
+    }
 
     if (recordHistory) {
       const intent = {
@@ -1268,13 +1316,22 @@ export class StudioSession extends EventEmitter {
       return { ok: false, error: 'notes must be an array.' };
     }
     this.pushHistory(`Edit notes: ${track}`);
-    tr.notes = notes.map((n) => ({
-      ...n,
-      midi: Math.max(0, Math.min(127, Math.round(Number(n.midi) || 60))),
-      startBeat: Math.max(0, Number(n.startBeat) || 0),
-      durationBeats: Math.max(0.125, Number(n.durationBeats) || 0.25),
-      velocity: Math.max(0.05, Math.min(1, Number(n.velocity) || 0.8)),
-    }));
+    tr.notes = notes.map((n) => {
+      const pitch = Number(n.midi ?? 60);
+      const midi = Number.isFinite(pitch) ? Math.max(0, Math.min(127, Math.round(pitch))) : 60;
+      const durationBeats = Math.max(0.125, Number(n.durationBeats) || 0.25);
+      return {
+        ...n,
+        midi,
+        note: midiToNoteName(midi),
+        hz: midiToHz(midi),
+        startBeat: Math.max(0, Number(n.startBeat) || 0),
+        durationBeats,
+        beat: beatsToBeatLabel(durationBeats),
+        dur: formatDur(durationBeats, this.state.bpm),
+        velocity: Math.max(0.05, Math.min(1, Number(n.velocity) || 0.8)),
+      };
+    });
     this.refreshVisualEnergy();
     const intent = {
       action: 'compose.edit_notes',
@@ -1321,11 +1378,23 @@ export class StudioSession extends EventEmitter {
   }
 
   importProjectJson(payload, { recordHistory = true, silent = false } = {}) {
-    if (!payload || typeof payload !== 'object' || !payload.musicalState) {
+    // Validate the entire file before touching live music, history or the take bank.
+    if (!isRecord(payload) || !validProjectState(payload.musicalState) ||
+        (payload.format !== undefined && payload.format !== 'helium-studio-project') ||
+        (payload.version !== undefined && payload.version !== 1)) {
       return { ok: false, error: 'Invalid .helium.json project file.' };
     }
+    const takes = payload.takes === undefined ? [] : payload.takes;
+    if (!Array.isArray(takes) || !takes.every((take) => isRecord(take) &&
+        typeof take.name === 'string' && take.name.trim() && validProjectState(take.state))) {
+      return { ok: false, error: 'Invalid saved takes in project file.' };
+    }
+    const nextTakes = new Map(takes.map((t) => [t.name.toLowerCase(), structuredClone(t)]));
+    if (nextTakes.size !== takes.length) {
+      return { ok: false, error: 'Duplicate take names in project file.' };
+    }
     if (recordHistory) {
-      this.pushHistory('Load project (.helium.json)');
+      this.pushHistory('Load project (.helium.json)', { includeTakes: true });
     }
     const ms = payload.musicalState;
     this.applyMusicalState({
@@ -1340,6 +1409,7 @@ export class StudioSession extends EventEmitter {
       drumFill: typeof ms.drumFill === 'boolean' ? ms.drumFill : true,
       playMode: ms.playMode === 'arrangement' ? 'arrangement' : 'loop',
       activeSection: ms.activeSection || 'Main',
+      arrangementIndex: Number.isInteger(ms.arrangementIndex) ? ms.arrangementIndex : -1,
       sections: ms.sections && typeof ms.sections === 'object' ? ms.sections : {},
       arrangement: Array.isArray(ms.arrangement) ? ms.arrangement : [],
       progression: Array.isArray(ms.progression) ? ms.progression : [],
@@ -1350,14 +1420,7 @@ export class StudioSession extends EventEmitter {
       },
     });
 
-    if (Array.isArray(payload.takes)) {
-      this.takes.clear();
-      for (const t of payload.takes) {
-        if (t?.name && t?.state) {
-          this.takes.set(t.name.toLowerCase(), structuredClone(t));
-        }
-      }
-    }
+    this.takes = nextTakes;
 
     this.refreshVisualEnergy();
     if (!silent) {
@@ -1399,6 +1462,7 @@ export class StudioSession extends EventEmitter {
     this.state.progression = structuredClone(preset.progression);
     this.state.sections = {};
     this.state.arrangement = [];
+    this.state.arrangementIndex = -1;
     this.state.playMode = 'loop';
     this.state.activeSection = 'Main';
     this.state.tracks = {};

@@ -17,8 +17,9 @@ function escapeHtml(str) {
 }
 
 export class StudioDrawer {
-  constructor(rootEl, { onDirectTool, onLoadDrumSample }) {
+  constructor(rootEl, { onDirectTool, onLoadDrumSample, onToggle }) {
     this.root = rootEl;
+    this.onToggle = onToggle || (() => {});
     this.onDirectTool = onDirectTool || (() => {});
     this.onLoadDrumSample = onLoadDrumSample || (() => {});
 
@@ -111,6 +112,7 @@ export class StudioDrawer {
   toggle(forceState = null) {
     this.isOpen = forceState !== null ? Boolean(forceState) : !this.isOpen;
     this.root.classList.toggle('hidden', !this.isOpen);
+    this.onToggle(this.isOpen);
     if (this.isOpen && this.state) {
       this.render();
     }
@@ -169,12 +171,13 @@ export class StudioDrawer {
     const playMode = this.state.playMode || 'loop';
 
     const list = arrangement.length > 0 ? arrangement : sections;
+    const current = list[this.state.arrangementIndex] === active ? this.state.arrangementIndex : list.indexOf(active);
     const pillsHtml =
       list.length > 0
         ? list
             .map(
-              (name) =>
-                `<button class="sec-pill${name === active ? ' active' : ''}" data-sec-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
+              (name, index) =>
+                `<button class="sec-pill${index === current ? ' active' : ''}" data-sec-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
             )
             .join('<span class="sec-arrow">→</span>')
         : `<span class="sec-hint">Single loop (${this.state.bars || 4} bars) · Ask Helium to add Intro / Breakdown / Chorus</span>`;
@@ -187,9 +190,9 @@ export class StudioDrawer {
       </div>
     `;
 
-    this.sectionBarEl.querySelectorAll('[data-sec-name]').forEach((btn) => {
+    this.sectionBarEl.querySelectorAll('[data-sec-name]').forEach((btn, arrangementIndex) => {
       btn.addEventListener('click', () => {
-        this.onDirectTool('compose_switch_section', { name: btn.getAttribute('data-sec-name') });
+        this.onDirectTool('compose_switch_section', { name: btn.getAttribute('data-sec-name'), arrangementIndex });
       });
     });
     this.sectionBarEl.querySelectorAll('[data-play-mode]').forEach((btn) => {
@@ -284,6 +287,64 @@ export class StudioDrawer {
 
       this.mixerEl.appendChild(strip);
     }
+    if (tracks.some((t) => t.role === 'drums' || t.inst === 'disco_drums')) {
+      // Reuse the controls so session updates never interrupt an active file picker.
+      this.sampleStrip ??= this._makeSampleStrip();
+      this.mixerEl.appendChild(this.sampleStrip);
+    }
+  }
+
+  _makeSampleStrip() {
+    const strip = document.createElement('div');
+    strip.className = 'mixer-strip sample-strip';
+    strip.innerHTML = `
+      <div class="mixer-head"><span class="mixer-name">Drum samples</span><span class="mixer-inst">Local</span></div>
+      <span class="pr-hint">Click a pad or drop a WAV to replace its sound.</span>
+      <span class="pr-hint" role="status">Shared by drums in this tab.</span>
+    `;
+    const status = strip.querySelector('[role="status"]');
+    const pads = [[36, 'Kick'], [38, 'Snare'], [39, 'Clap'], [42, 'Closed hat'], [46, 'Open hat'], [45, 'Low tom'], [48, 'High tom']];
+    for (const [midi, label] of pads) {
+      const row = document.createElement('div');
+      row.className = 'mixer-btns';
+      row.innerHTML = `
+        <input type="file" hidden accept=".wav,audio/wav,audio/x-wav" aria-label="${label} WAV">
+        <button type="button" class="ms-btn sample-pad">${label}</button>
+        <button type="button" class="ms-btn reset-pad" aria-label="Reset ${label}" title="Use synthesized drum" disabled>↺</button>
+      `;
+      const input = row.querySelector('input');
+      const pad = row.querySelector('.sample-pad');
+      const reset = row.querySelector('.reset-pad');
+      const load = async (file) => {
+        if (pad.disabled) return;
+        pad.disabled = reset.disabled = true;
+        try {
+          await this.onLoadDrumSample(midi, file ? await file.arrayBuffer() : null);
+          pad.textContent = file ? `${label} · ${file.name}` : label;
+          pad.title = pad.textContent;
+          pad.classList.toggle('loaded', Boolean(file));
+          status.textContent = file ? `${label} loaded in this tab.` : `${label} reset to synth.`;
+        } catch {
+          status.textContent = `Could not load ${label} audio.`;
+        } finally {
+          pad.disabled = false;
+          reset.disabled = !pad.classList.contains('loaded');
+        }
+      };
+      pad.addEventListener('click', () => input.click());
+      input.addEventListener('change', () => {
+        if (input.files[0]) load(input.files[0]);
+        input.value = '';
+      });
+      pad.addEventListener('dragover', (e) => e.preventDefault());
+      pad.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+      });
+      reset.addEventListener('click', () => load(null));
+      strip.insertBefore(row, status);
+    }
+    return strip;
   }
 
   renderPianoRoll() {

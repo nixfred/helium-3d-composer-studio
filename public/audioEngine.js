@@ -64,10 +64,9 @@ function hashArrangementSignature(st) {
   const trackSigs = Object.entries(st.tracks || {})
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, t]) => {
-      const n = t.notes || [];
-      const first = n[0] ? `${n[0].midi}@${n[0].startBeat}` : '';
-      const last = n.length > 1 ? `${n[n.length - 1].midi}@${n[n.length - 1].startBeat}` : '';
-      return `${k}:${t.inst}:${n.length}:${first}:${last}`;
+      // A piano roll edit can change just one interior note without changing the count.
+      const notes = (t.notes || []).map((n) => [n.midi, n.hz, n.startBeat, n.durationBeats, n.velocity]);
+      return JSON.stringify([k, t.inst, notes]);
     })
     .join('|');
   const prog = (st.progression || []).map((p) => `${p.chord}:${p.bars}`).join(',');
@@ -223,6 +222,7 @@ export class StudioAudioEngine {
   }
 
   async loadDrumSample(midi, arrayBuffer) {
+    if (arrayBuffer === null) return this.customDrumSamples.delete(Number(midi));
     if (!this.ctx) await this.init();
     const decoded = await this.ctx.decodeAudioData(arrayBuffer.slice(0));
     this.customDrumSamples.set(Number(midi), decoded);
@@ -296,6 +296,7 @@ export class StudioAudioEngine {
     this.state.playMode = newState.playMode;
     this.state.sections = newState.sections;
     this.state.arrangement = newState.arrangement;
+    this.state.arrangementIndex = newState.arrangementIndex;
 
     if (!newState.tracks?.vocals && this.vocalBuffer) {
       this.clearVocalAudio();
@@ -547,6 +548,9 @@ export class StudioAudioEngine {
 
   // Voice pooling / stealing (#5)
   _registerVoice(trackName, stopAt, outGain, stopCallbacks) {
+    // OfflineAudioContext schedules the entire song while currentTime is zero.
+    // Each source already has a stop time. Only live playback needs voice stealing.
+    if (typeof this.ctx?.startRendering === 'function') return;
     const now = this.ctx?.currentTime || 0;
     this.activeVoices = this.activeVoices.filter((v) => v.stopAt > now);
 
@@ -588,21 +592,20 @@ export class StudioAudioEngine {
 
   _schedulerTick() {
     if (!this.ctx || !this.state || !this.state.playing) return;
-    const bpm = Math.max(50, Math.min(200, Number(this.state.bpm) || 122));
-    const totalBars = Math.max(1, Number(this.state.bars) || 4);
-    const totalSteps = totalBars * 16;
-    const stepDurSec = 60 / bpm / 4; // 16th note duration
 
     if (this.nextStepTime < this.ctx.currentTime - 0.25) {
       this.nextStepTime = this.ctx.currentTime + 0.03;
     }
 
     while (this.nextStepTime < this.ctx.currentTime + this.scheduleAheadSec) {
-      const stepIndex = this.currentStep % totalSteps;
+      let totalSteps = Math.max(1, Number(this.state.bars) || 4) * 16;
+      let stepIndex = this.currentStep % totalSteps;
 
-      // Commit bar/beat/loop quantized pending state sample-accurately (#4)
+      // Test the boundary on the old grid, then schedule this very step on the new grid.
       if (this.pendingState && this._isQuantizeBoundary(stepIndex, totalSteps)) {
         this._commitPendingState();
+        totalSteps = Math.max(1, Number(this.state.bars) || 4) * 16;
+        stepIndex %= totalSteps;
       } else if (this.pendingState && stepIndex % 4 === 0) {
         this.onQuantizeState({
           pending: true,
@@ -610,6 +613,9 @@ export class StudioAudioEngine {
           beatsUntilCommit: this._beatsUntilNextBoundary(),
         });
       }
+
+      const bpm = Math.max(50, Math.min(200, Number(this.state.bpm) || 122));
+      const stepDurSec = 60 / bpm / 4;
 
       // Live Vocal 1-bar count-in synced to bar boundary (#10)
       if (this.pendingCountInCallback && stepIndex % 16 === 0) {
@@ -640,7 +646,7 @@ export class StudioAudioEngine {
       this._scheduleBeat(beatPos, this.nextStepTime, bpm);
 
       this.nextStepTime += stepDurSec;
-      const nextStep = (this.currentStep + 1) % totalSteps;
+      const nextStep = (stepIndex + 1) % totalSteps;
       // Multi-section arrangement auto-advance on loop wrap (#6)
       if (
         nextStep === 0 &&
@@ -648,11 +654,12 @@ export class StudioAudioEngine {
         Array.isArray(this.state.arrangement) &&
         this.state.arrangement.length > 1
       ) {
-        const idx = this.state.arrangement.indexOf(this.state.activeSection);
-        const nextSection = this.state.arrangement[(idx + 1) % this.state.arrangement.length];
-        if (nextSection && nextSection !== this.state.activeSection) {
-          this.onSectionAdvance(nextSection);
-        }
+        const { arrangement, activeSection, arrangementIndex } = this.state;
+        const idx = arrangement[arrangementIndex] === activeSection
+          ? arrangementIndex
+          : arrangement.indexOf(activeSection);
+        const nextIndex = (idx + 1) % arrangement.length;
+        this.onSectionAdvance(arrangement[nextIndex], nextIndex);
       }
       this.currentStep = nextStep;
     }
@@ -738,7 +745,7 @@ export class StudioAudioEngine {
           const exactTime = time + Math.max(0, deltaBeats) * secPerBeat;
           const durSec = Math.max(0.055, (note.durationBeats || 0.25) * secPerBeat);
           this._triggerSynth(track, note, exactTime, durSec, bpm);
-          this._sendMidiNote(track, note, durSec);
+          this._sendMidiNote(track, note, exactTime, durSec);
 
           const delayMs = Math.max(0, (exactTime - this.ctx.currentTime) * 1000);
           setTimeout(() => this.onNoteTriggered(track, note), delayMs);
@@ -747,18 +754,17 @@ export class StudioAudioEngine {
     }
   }
 
-  _sendMidiNote(track, note, durSec) {
-    if (!this.selectedMidiOutput) return;
+  _sendMidiNote(track, note, time, durSec) {
+    const output = this.selectedMidiOutput;
+    if (!output) return;
     const ch = Math.max(0, Math.min(15, (track.midiChannel || 1) - 1));
-    const midi = Math.max(0, Math.min(127, Math.round(note.midi || 60)));
+    const midi = Math.max(0, Math.min(127, Math.round(note.midi ?? 60)));
     const vel = Math.max(1, Math.min(127, Math.round((note.velocity || 0.8) * 127)));
+    // Web MIDI timestamps use performance time in ms, Web Audio uses seconds.
+    const startMs = performance.now() + Math.max(0, time - this.ctx.currentTime) * 1000;
     try {
-      this.selectedMidiOutput.send([0x90 | ch, midi, vel]);
-      setTimeout(() => {
-        try {
-          this.selectedMidiOutput?.send([0x80 | ch, midi, 0]);
-        } catch {}
-      }, Math.max(30, durSec * 1000));
+      output.send([0x90 | ch, midi, vel], startMs);
+      output.send([0x80 | ch, midi, 0], startMs + Math.max(30, durSec * 1000));
     } catch {}
   }
 

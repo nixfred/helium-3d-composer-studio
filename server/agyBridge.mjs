@@ -110,7 +110,6 @@ export class AgyBridge {
     this.proc = null;
     this.queue = [];
     this.inFlight = null;
-    this.stopping = false;
     this.starting = false;
     this.readyPromise = null;
     this.resolveReady = null;
@@ -122,7 +121,6 @@ export class AgyBridge {
 
   start() {
     if (this.proc) return;
-    this.stopping = false;
     this.starting = true;
     this.readyPromise = new Promise((resolve) => {
       this.resolveReady = resolve;
@@ -154,7 +152,9 @@ export class AgyBridge {
     this.proc = proc;
 
     const rl = createInterface({ input: proc.stdout });
-    rl.on('line', (line) => this._handleStdoutLine(line));
+    rl.on('line', (line) => {
+      if (this.proc === proc) this._handleStdoutLine(line);
+    });
 
     let stderrBuf = '';
     proc.stderr.on('data', (chunk) => {
@@ -163,66 +163,56 @@ export class AgyBridge {
       if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
     });
 
+    proc.stdin.on('error', (err) => {
+      if (this.proc === proc) this.stop(`Could not write to agy: ${err.message}`);
+    });
     proc.on('error', (err) => {
-      this.starting = false;
+      if (this.proc !== proc) return;
       const friendly =
         err.code === 'ENOENT'
           ? `Could not launch "${this.agyBin}". Install Antigravity CLI or set the path in Setup.`
           : `Failed to spawn agy: ${err.message}`;
-      this.session.setAgyStatus({
-        connected: false,
-        thinking: false,
-        lastError: friendly,
-      });
-      this.proc = null;
-      if (this.resolveReady) {
-        this.resolveReady();
-        this.resolveReady = null;
-      }
+      this._disconnect(friendly);
     });
 
-    proc.on('exit', (code, signal) => {
-      const wasStopping = this.stopping;
-      this.starting = false;
-      this.proc = null;
-      if (this.inFlight) {
-        this.inFlight.reject(new Error(`agy exited (${code ?? signal})`));
-        this.inFlight = null;
-      }
+    // Wait for buffered output, and ignore late events from a previous model.
+    proc.on('close', (code, signal) => {
+      if (this.proc !== proc) return;
       const stderrTail = stderrBuf.trim().slice(-260);
       const authHint =
         /login|auth|credential|unauthenticated|sign in/i.test(stderrTail)
           ? ' Run `agy login` in your terminal, then click Reconnect.'
           : '';
-      this.session.setAgyStatus({
-        connected: false,
-        thinking: false,
-        lastError: wasStopping
-          ? null
-          : `agy exited (code ${code ?? signal}). ${stderrTail}${authHint}`.trim(),
-      });
-      if (this.resolveReady) {
-        this.resolveReady();
-        this.resolveReady = null;
-      }
+      this._disconnect(`agy exited (code ${code ?? signal}). ${stderrTail}${authHint}`.trim());
     });
   }
 
-  stop() {
-    this.stopping = true;
+  _disconnect(lastError) {
+    this.proc = null;
     this.starting = false;
-    if (this.proc) {
-      try {
-        this.proc.stdin.end();
-      } catch {}
-      try {
-        this.proc.kill('SIGTERM');
-      } catch {}
-      this.proc = null;
-    }
+    this.resolveReady?.();
+    this.resolveReady = null;
+    const error = new Error(lastError || 'agy session stopped');
+    this.inFlight?.reject(error);
     this.inFlight = null;
-    this.queue = [];
-    this.session.setAgyStatus({ connected: false, thinking: false });
+    for (const pending of this.queue.splice(0)) pending.reject(error);
+    this.session.setActivePromptEventId?.(null);
+    this.session.setAgyStatus({
+      connected: false, thinking: false, activeTools: [], conversationId: null, lastError,
+    });
+  }
+
+  stop(lastError = null) {
+    const proc = this.proc;
+    this._disconnect(lastError);
+    if (proc) {
+      try {
+        proc.stdin.end();
+      } catch {}
+      try {
+        proc.kill('SIGTERM');
+      } catch {}
+    }
   }
 
   configure({ agyBin, model, chatterFilter } = {}) {
@@ -456,8 +446,7 @@ export class AgyBridge {
   _drainQueue() {
     if (this.inFlight || this.queue.length === 0) return;
     if (!this.proc || !this.proc.stdin.writable) {
-      this.start();
-      setTimeout(() => this._drainQueue(), 300);
+      this.stop('agy input is unavailable');
       return;
     }
 
@@ -474,10 +463,7 @@ export class AgyBridge {
     try {
       this.proc.stdin.write(`${payload}\n`);
     } catch (err) {
-      this.inFlight = null;
-      this.session.setAgyStatus({ thinking: false, lastError: err.message });
-      next.reject(err);
-      this._drainQueue();
+      this.stop(err.message);
     }
   }
 }

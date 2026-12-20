@@ -107,8 +107,9 @@ export function exportSessionToMidi(sessionState, { loops = 1, includeMuted = fa
 
   // Musical Tracks
   const tracks = Object.values(sessionState?.tracks || {});
+  const anySolo = tracks.some((track) => track.solo);
   for (const track of tracks) {
-    if (!includeMuted && track.muted) continue;
+    if (!includeMuted && (track.muted || (anySolo && !track.solo))) continue;
     if (!Array.isArray(track.notes) || track.notes.length === 0) continue;
 
     const isDrum = track.role === 'drums' || track.inst === 'disco_drums';

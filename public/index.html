@@ -9,10 +9,6 @@
   <body>
     <canvas id="scene-canvas"></canvas>
 
-    <button id="audio-unlock-btn" class="audio-banner">
-      Click anywhere to enable live studio audio
-    </button>
-
     <div class="studio-ui">
       <!-- Top Control Bar -->
       <header class="top-bar">
@@ -48,7 +44,7 @@
             <option value="load_json">Load Project (.helium.json)…</option>
           </select>
           <input id="project-file-input" type="file" accept=".json,.helium.json" class="hidden" />
-          <button id="btn-drawer" class="pill-btn" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
+          <button id="btn-drawer" class="pill-btn" aria-controls="studio-drawer" aria-expanded="false" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
           <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
             <option value="gemini-helium-low">gemini-helium-low (Fastest)</option>
             <option value="gemini-helium-medium">gemini-helium-medium</option>
@@ -64,6 +60,10 @@
           <button id="btn-clear" class="pill-btn danger">Clear</button>
         </div>
       </header>
+
+      <button id="audio-unlock-btn" class="audio-banner">
+        Click anywhere to enable live studio audio
+      </button>
 
       <!-- Middle Overlay: JSON_STREAM left, Active Tracks right -->
       <main class="middle-grid">

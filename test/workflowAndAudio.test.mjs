@@ -7,10 +7,29 @@ import { StudioSession } from '../server/session.mjs';
 import { executeDawTool } from '../server/mcp.mjs';
 import { exportSessionToMidi } from '../server/midiExport.mjs';
 import { listStarterPresets } from '../server/presets.mjs';
-import { encodeAudioBufferToWav, createZipArchive } from '../public/wavExporter.js';
+import { audibleTracks, encodeAudioBufferToWav, createZipArchive } from '../public/wavExporter.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Roll Sync, Auto-Save & Presets', () => {
+  it('schedules both MIDI messages on the original device at the exact swung note time', () => {
+    const engine = new StudioAudioEngine();
+    engine.ctx = { currentTime: 1 };
+    const note = { midi: 0, startBeat: 0.125, durationBeats: 0.25, velocity: 1 };
+    engine.state = { tracks: { lead: { midiChannel: 3, notes: [note] } } };
+    engine._triggerSynth = () => {};
+    const sent = [];
+    engine.selectedMidiOutput = { send: (data, time) => sent.push({ data, time }) };
+    const before = performance.now();
+    engine._scheduleBeat(0, 1.1, 120);
+    const after = performance.now();
+    engine.selectMidiOutput(null);
+
+    assert.deepEqual(sent.map((m) => m.data), [[0x92, 0, 127], [0x82, 0, 0]]);
+    // 100 ms lookahead + 1/8 beat at 120 BPM.
+    assert.ok(sent[0].time >= before + 162.5 && sent[0].time <= after + 162.5 + 0.001);
+    assert.ok(Math.abs(sent[1].time - sent[0].time - 125) < 0.001);
+  });
+
   it('#11: exports valid Standard MIDI File (Format 1) preserving tracks, tempo, and drum channel 10', () => {
     const session = new StudioSession();
     session.loadPreset('disco-d-minor');
@@ -58,6 +77,18 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(emitted.loops, 2);
   });
 
+  it('#11: offline rendering never steals earlier notes while scheduling a long stem', () => {
+    const renderer = new StudioAudioEngine();
+    renderer.ctx = { currentTime: 0, startRendering() {} };
+    const stops = [];
+    const out = { gain: { cancelScheduledValues() {}, setTargetAtTime() {} } };
+    for (let i = 0; i < 64; i++) {
+      renderer._registerVoice('lead', i + 0.5, out, [(time) => stops.push(time)]);
+    }
+    assert.deepEqual(stops, []);
+    assert.equal(renderer.activeVoices.length, 0);
+  });
+
   it('#11: encodes valid 16-bit stereo RIFF/WAVE and valid uncompressed PKZIP stem archives', () => {
     const fakeBuf = {
       numberOfChannels: 2,
@@ -85,6 +116,24 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(zip[zip.length - 19], 0x06);
   });
 
+  it('#11: MIDI, WAV and stem selection follows mixer solos and mutes', () => {
+    const session = new StudioSession();
+    session.loadPreset('disco-d-minor');
+    const names = () => audibleTracks(session.state).map((track) => track.name).sort();
+    const midi = (opts) => exportSessionToMidi(session.state, opts);
+    session.setPatch({ track: 'bass', solo: true });
+    assert.deepEqual(names(), ['bass']);
+    assert.equal(midi().readUInt16BE(10), 2); // tempo plus bass
+    assert.ok(midi().includes('bass ('));
+    assert.equal(midi().includes('drums ('), false);
+    session.setPatch({ track: 'arp', solo: true });
+    assert.deepEqual(names(), ['arp', 'bass']);
+    session.setPatch({ track: 'bass', muted: true });
+    assert.deepEqual(names(), ['arp']);
+    assert.equal(midi().includes('bass ('), false);
+    assert.equal(midi({ includeMuted: true }).readUInt16BE(10), 5);
+  });
+
   it('#13: syncs Piano Roll note edits back to StudioSession with full Undo support', () => {
     const session = new StudioSession();
     session.transcribeVocalMelody({
@@ -97,16 +146,45 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
 
     const edited = structuredClone(session.state.tracks.topLine.notes);
     edited[0].midi += 2; // shift D5 -> E5
+    edited[0].durationBeats = 2;
+    edited[0].startBeat = 0.1234;
     edited.pop(); // delete second note
 
     const res = executeDawTool(session, 'compose_edit_notes', { track: 'topLine', notes: edited });
     assert.equal(res.ok, true);
     assert.equal(session.state.tracks.topLine.notes.length, 1);
     assert.equal(session.state.tracks.topLine.notes[0].midi, 76);
+    const note = session.state.tracks.topLine.notes[0];
+    assert.equal(note.note, 'E5');
+    assert.equal(note.hz, 659.3);
+    assert.equal(note.beat, '1/2');
+    assert.equal(note.dur, '0.98s (984ms)');
+    assert.equal(note.startBeat, 0.1234);
 
     // Undo restores the 2 original notes
     session.undo();
     assert.equal(session.state.tracks.topLine.notes.length, 2);
+    assert.equal(session.state.tracks.topLine.notes[0].hz, 587.3);
+  });
+
+  it('#4: schedules the boundary itself at the new tempo and loop length', () => {
+    const engine = new StudioAudioEngine();
+    engine.ctx = { currentTime: 0 };
+    const tracks = { lead: { notes: [{ midi: 60, startBeat: 0 }] } };
+    engine.updateState({ playing: true, bpm: 120, bars: 4, tracks });
+    engine.currentStep = 15;
+    engine.scheduleAheadSec = 0.4;
+    engine.updateState({ playing: true, bpm: 60, bars: 1, tracks });
+    const scheduled = [];
+    engine._scheduleBeat = (beat, time, bpm) => scheduled.push([beat, time, bpm]);
+    engine._schedulerTick();
+    assert.deepEqual(scheduled, [
+      [3.75, 0, 120],
+      [0, 0.125, 60],
+      [0.25, 0.375, 60],
+    ]);
+    assert.equal(engine.currentStep, 2);
+    assert.equal(engine.nextStepTime, 0.625);
   });
 
   it('#14: supports all 5 starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
@@ -138,6 +216,24 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
       assert.equal(restoredSession.listTakes()[0].name, 'House Hook');
     } finally {
       fs.rmSync(tmpFile, { force: true });
+    }
+  });
+
+  it('#4: quantizes interior pitch, timing, length and velocity edits while keeping mixer changes live', () => {
+    for (const edit of [{ midi: 67 }, { startBeat: 1.25 }, { durationBeats: 2 }, { velocity: 0.4 }]) {
+      const engine = new StudioAudioEngine();
+      engine.ctx = { currentTime: 0 };
+      const notes = [60, 62, 64].map((midi, startBeat) => ({ midi, startBeat, durationBeats: 1, velocity: 0.8 }));
+      engine.updateState({ playing: true, tracks: { lead: { notes, gain: 1 } } });
+      const next = structuredClone(engine.state);
+      Object.assign(next.tracks.lead.notes[1], edit);
+      next.tracks.lead.gain = 0.5;
+      engine.updateState(next);
+      assert.equal(engine.pendingState, next);
+      assert.equal(engine.state.tracks.lead.gain, 0.5);
+      assert.notDeepEqual(engine.state.tracks.lead.notes[1], next.tracks.lead.notes[1]);
+      engine._commitPendingState();
+      assert.deepEqual(engine.state.tracks.lead.notes[1], next.tracks.lead.notes[1]);
     }
   });
 
@@ -199,5 +295,33 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     }
     assert.equal(engine.activeVoices.length, 3);
     assert.equal(stolenCount, 2, 'Oldest voices should be stolen cleanly once track cap is reached');
+  });
+
+  it('#14: a rejected project leaves music, takes, undo and redo intact', () => {
+    const session = new StudioSession();
+    session.loadPreset('french-house');
+    session.saveTake({ name: 'Original' });
+    session.sessionControl({ bpm: 115 });
+    session.undo();
+    const original = session.captureMusicalState();
+    const history = session.getHistorySummary();
+    const project = new StudioSession().exportProjectJson();
+    const take = { name: 'Take', state: project.musicalState };
+    let updates = 0;
+    session.on('state', () => updates++);
+    for (const bad of [
+      { musicalState: 'not a session' },
+      { musicalState: { tracks: { lead: null } } },
+      { musicalState: { tracks: { lead: { name: 'lead', notes: [null] } } } },
+      { ...project, version: 2 },
+      { ...project, takes: [take, { ...take, name: 123 }] },
+      { ...project, takes: [take, { ...take, name: 'TAKE' }] },
+      { ...project, takes: [{ ...take, state: { tracks: [] } }] },
+    ]) {
+      assert.equal(session.importProjectJson(bad).ok, false);
+      assert.deepEqual(session.captureMusicalState(), original);
+      assert.deepEqual(session.getHistorySummary(), history);
+    }
+    assert.equal(updates, 0);
   });
 });

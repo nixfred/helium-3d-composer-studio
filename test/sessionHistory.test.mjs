@@ -66,6 +66,29 @@ describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
     assert.equal(session.getHistorySummary().redoCount, 0);
   });
 
+  it('restores the right take bank across project undo and redo only', () => {
+    const session = new StudioSession();
+    session.sessionControl({ bpm: 100 });
+    session.saveTake({ name: 'Original' });
+    const other = new StudioSession();
+    other.sessionControl({ bpm: 135 });
+    other.saveTake({ name: 'Imported' });
+    session.importProjectJson(other.exportProjectJson());
+    session.sessionControl({ bpm: 150 });
+    session.saveTake({ name: 'Later' });
+    const names = () => session.listTakes().map((take) => take.name);
+
+    session.undo();
+    assert.deepEqual(names(), ['Imported', 'Later']);
+    session.undo();
+    assert.deepEqual(names(), ['Original']);
+    assert.equal(session.findTake('Original').state.bpm, 100);
+    session.redo({ steps: 2 });
+    assert.equal(session.state.bpm, 150);
+    assert.deepEqual(names(), ['Imported', 'Later']);
+    assert.equal(session.findTake('Imported').state.bpm, 135);
+  });
+
   it('does not pollute undo history on pure transport play/pause toggles', () => {
     const session = new StudioSession();
     session.generateHarmony({ instrument: 'disco_piano' });
@@ -123,6 +146,25 @@ describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
     assert.equal(miss.takes.length, 2);
   });
 
+  it('skips existing take numbers after project restore without changing explicit overwrites', () => {
+    const original = new StudioSession();
+    original.sessionControl({ bpm: 88 });
+    original.saveTake();
+    original.saveTake({ name: 'TAKE 2' });
+
+    const restored = new StudioSession();
+    restored.importProjectJson(original.exportProjectJson());
+    restored.sessionControl({ bpm: 142 });
+    assert.equal(restored.saveTake({ name: '  ' }).take.name, 'Take 3');
+    assert.equal(restored.listTakes().length, 3);
+    assert.equal(restored.findTake('Take 1').state.bpm, 88);
+    assert.equal(restored.findTake('Take 2').state.bpm, 88);
+
+    restored.saveTake({ name: 'Take 1' });
+    assert.equal(restored.findTake('Take 1').state.bpm, 142);
+    assert.equal(restored.listTakes().length, 3);
+  });
+
   it('exposes session_undo, session_redo, session_save_take, session_restore_take over MCP JSON-RPC', async () => {
     const toolNames = DAW_TOOLS.map((t) => t.name);
     for (const expected of ['session_undo', 'session_redo', 'session_save_take', 'session_restore_take']) {
@@ -145,6 +187,19 @@ describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
     }
 
     try {
+      const emptyUndo = await rpc('tools/call', { name: 'session_undo' });
+      assert.equal(emptyUndo.result.isError, true);
+      assert.equal(JSON.parse(emptyUndo.result.content[0].text).error, 'Nothing to undo.');
+
+      const missing = await rpc('tools/call', {
+        name: 'session_restore_take',
+        arguments: { name: 'Missing' },
+      });
+      assert.equal(missing.result.isError, true);
+      assert.match(JSON.parse(missing.result.content[0].text).error, /Missing/);
+      const read = await rpc('tools/call', { name: 'session_get_state' });
+      assert.equal(read.result.isError, false);
+
       // Compose harmony -> save take -> add drums -> undo -> redo -> restore take
       await rpc('tools/call', { name: 'compose_generate_harmony', arguments: { instrument: 'organ' } });
       const saveResp = await rpc('tools/call', {

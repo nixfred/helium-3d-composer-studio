@@ -463,6 +463,7 @@ export const DAW_TOOLS = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Section name to activate.' },
+        arrangementIndex: { type: 'integer', minimum: 0, description: 'Zero-based position for repeated section names.' },
         playMode: { type: 'string', enum: ['loop', 'arrangement'] },
       },
       additionalProperties: false,
@@ -520,6 +521,7 @@ export function executeDawTool(session, name, args = {}) {
         drumFill: session.state.drumFill,
         playMode: session.state.playMode,
         activeSection: session.state.activeSection,
+        arrangementIndex: session.state.arrangementIndex,
         arrangement: session.state.arrangement,
         sections: Object.keys(session.state.sections || {}),
         playing: session.state.playing,
@@ -665,7 +667,7 @@ export async function handleMcpRequest(req, res, session) {
         responses.push(
           jsonRpcResponse(id, {
             content: [{ type: 'text', text: JSON.stringify(result) }],
-            isError: false,
+            isError: result?.ok === false,
           }),
         );
       } catch (err) {

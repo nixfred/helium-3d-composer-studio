@@ -22,54 +22,46 @@ function durationMsToBeatLabel(ms, bpm) {
 }
 
 // Robust autocorrelation pitch detector for vocals & humming (85 Hz .. 1100 Hz)
-function detectPitchHz(buffer, sampleRate) {
+export function detectPitchHz(buffer, sampleRate) {
   const size = buffer.length;
   let rms = 0;
   for (let i = 0; i < size; i++) rms += buffer[i] * buffer[i];
   rms = Math.sqrt(rms / size);
   if (rms < 0.018) return null;
 
-  let r1 = 0;
-  let r2 = size - 1;
-  const threshold = 0.15;
-  for (let i = 0; i < size / 2; i++) {
-    if (Math.abs(buffer[i]) < threshold) {
-      r1 = i;
-      break;
-    }
-  }
-  for (let i = 1; i < size / 2; i++) {
-    if (Math.abs(buffer[size - i]) < threshold) {
-      r2 = size - i;
-      break;
-    }
-  }
-  const sliced = buffer.slice(r1, r2);
-  const len = sliced.length;
-  if (len < 64) return null;
-
-  const minLag = Math.floor(sampleRate / 1100);
-  const maxLag = Math.min(len - 1, Math.floor(sampleRate / 85));
-  let bestLag = -1;
-  let bestCorr = 0;
-
-  for (let lag = minLag; lag <= maxLag; lag++) {
+  const minLag = Math.max(1, Math.floor(sampleRate / 1100));
+  const maxLag = Math.min(size - 64, Math.ceil(sampleRate / 85));
+  if (maxLag < minLag) return null;
+  const scores = new Float32Array(maxLag + 2);
+  let strongest = 0;
+  for (let lag = minLag - 1; lag <= maxLag + 1; lag++) {
     let corr = 0;
     let energy = 0;
-    for (let i = 0; i < len - lag; i++) {
-      corr += sliced[i] * sliced[i + lag];
-      energy += sliced[i] * sliced[i];
+    for (let i = 0; i < size - lag; i++) {
+      const a = buffer[i];
+      const b = buffer[i + lag];
+      corr += a * b;
+      energy += a * a + b * b;
     }
-    const norm = energy > 0 ? corr / energy : 0;
-    if (norm > bestCorr) {
-      bestCorr = norm;
-      bestLag = lag;
+    scores[lag] = energy > 0 ? (2 * corr) / energy : 0;
+    if (lag > minLag && scores[lag - 1] > scores[lag - 2] && scores[lag - 1] >= scores[lag]) {
+      strongest = Math.max(strongest, scores[lag - 1]);
     }
   }
 
-  if (bestCorr < 0.62 || bestLag <= 0) return null;
-  const hz = sampleRate / bestLag;
-  return hz >= 85 && hz <= 1100 ? hz : null;
+  // A multiple of the period can land closer to an integer sample than the
+  // fundamental. Prefer the first comparable peak and refine its lag locally.
+  if (strongest < 0.62) return null;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const left = scores[lag - 1];
+    const peak = scores[lag];
+    const right = scores[lag + 1];
+    if (peak < 0.95 * strongest || peak <= left || peak < right) continue;
+    const offset = (right - left) / (2 * (2 * peak - left - right));
+    const hz = sampleRate / (lag + offset);
+    return hz >= 85 && hz <= 1100 ? hz : null;
+  }
+  return null;
 }
 
 function pickSupportedRecorderMime() {

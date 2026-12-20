@@ -157,6 +157,12 @@ function triggerBrowserDownload(blob, filename) {
   }, 500);
 }
 
+export function audibleTracks(state) {
+  const tracks = Object.values(state?.tracks || {});
+  const anySolo = tracks.some((track) => track.solo);
+  return tracks.filter((track) => !track.muted && (!anySolo || track.solo));
+}
+
 export async function renderSessionOffline(
   state,
   { onlyTrackName = null, loops = 1, vocalBuffer = null, vocalMeta = null, customDrumSamples = null, sampleRate = 44100 } = {},
@@ -180,10 +186,7 @@ export async function renderSessionOffline(
   renderer._setupMasterGraph(offlineCtx);
   renderer._syncDelayTempo();
 
-  const tracks = Object.values(renderer.state.tracks || {}).filter((t) => {
-    if (onlyTrackName) return t.name === onlyTrackName;
-    return !t.muted;
-  });
+  const tracks = audibleTracks(renderer.state).filter((t) => !onlyTrackName || t.name === onlyTrackName);
 
   for (const track of tracks) {
     renderer._getOrCreateTrackBus(track);
@@ -237,8 +240,8 @@ export async function exportStereoWavMixdown(state, audioEngine, loops = 1) {
 }
 
 export async function exportIndividualStemsZip(state, audioEngine, loops = 1) {
-  const tracks = Object.values(state?.tracks || {}).filter(
-    (t) => !t.muted && ((t.notes && t.notes.length > 0) || (t.role === 'vocals' && audioEngine?.vocalBuffer)),
+  const tracks = audibleTracks(state).filter(
+    (t) => t.notes?.length || (t.role === 'vocals' && audioEngine?.vocalBuffer),
   );
   if (tracks.length === 0) {
     throw new Error('No active tracks to export.');

@@ -6,6 +6,7 @@ import {
   getGrooveTemplate,
 } from '../server/musicTheory.mjs';
 import { StudioSession } from '../server/session.mjs';
+import { StudioAudioEngine } from '../public/audioEngine.js';
 import { executeDawTool } from '../server/mcp.mjs';
 
 describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, Synth FX & Vocals', () => {
@@ -59,6 +60,33 @@ describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, 
     assert.equal(session.state.drumFill, false);
   });
 
+  it('#6: advances through repeated names, including consecutive sections and loop wrap', () => {
+    const session = new StudioSession();
+    const sequence = ['Verse', 'Verse', 'Chorus', 'Verse', 'Outro'];
+    session.setArrangement({ sequence });
+    const history = session.undoStack.length;
+    const engine = new StudioAudioEngine({
+      onSectionAdvance(name, arrangementIndex) {
+        session.switchSection({ name, arrangementIndex, recordHistory: false });
+      },
+    });
+    engine.ctx = { currentTime: 0 };
+    for (let i = 0; i < sequence.length; i++) {
+      assert.equal(session.state.activeSection, sequence[i]);
+      assert.equal(session.state.arrangementIndex, i);
+      engine.updateState(structuredClone(session.getSnapshot()));
+      engine.currentStep = session.state.bars * 16 - 1;
+      engine.nextStepTime = 0.08;
+      engine._schedulerTick();
+    }
+    assert.equal(session.state.arrangementIndex, 0);
+    assert.equal(session.undoStack.length, history);
+    session.switchSection({ name: 'Verse', arrangementIndex: 3 });
+    const restored = new StudioSession();
+    restored.importProjectJson(session.exportProjectJson());
+    assert.equal(restored.state.arrangementIndex, 3);
+  });
+
   it('#6: creates, duplicates, mutates, sequences, and switches multi-section song arrangements', () => {
     const session = new StudioSession();
     executeDawTool(session, 'compose_generate_harmony', { instrument: 'disco_piano' });
@@ -107,6 +135,25 @@ describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, 
     assert.equal(session.state.activeSection, 'Breakdown');
     assert.equal(session.state.playMode, 'loop');
     assert.equal(session.state.tracks.drums.muted, true);
+  });
+
+  it('#9: preserves a loaded drum on decode failure and resets one pad at a time', async () => {
+    const { StudioAudioEngine } = await import('../public/audioEngine.js');
+    const engine = new StudioAudioEngine();
+    engine.ctx = {
+      async decodeAudioData(data) {
+        if (!data.byteLength) throw new Error('invalid audio');
+        return { duration: 0.5 };
+      },
+    };
+    await engine.loadDrumSample(36, new ArrayBuffer(8));
+    await engine.loadDrumSample(38, new ArrayBuffer(8));
+    const kick = engine.customDrumSamples.get(36);
+    await assert.rejects(engine.loadDrumSample(36, new ArrayBuffer(0)), /invalid audio/);
+    assert.equal(engine.customDrumSamples.get(36), kick);
+    await engine.loadDrumSample(36, null);
+    assert.equal(engine.customDrumSamples.has(36), false);
+    assert.ok(engine.customDrumSamples.has(38));
   });
 
   it('#9 & #10: supports upgraded synth patches, sidechain/EQ/909 kits, and vocal audio track FX control', () => {
