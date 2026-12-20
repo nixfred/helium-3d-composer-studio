@@ -31,8 +31,8 @@ async function whichCmd(binName) {
   }
 }
 
-function findWhisperModelFile() {
-  const envModel = process.env.WHISPER_MODEL || process.env.HELIUM_WHISPER_MODEL;
+function findWhisperModelFile(configuredModel) {
+  const envModel = process.env.HELIUM_WHISPER_MODEL || configuredModel || process.env.WHISPER_MODEL;
   if (envModel && fs.existsSync(envModel)) return envModel;
 
   const home = os.homedir();
@@ -67,14 +67,14 @@ function findWhisperModelFile() {
   return null;
 }
 
-export async function detectLocalStt() {
+export async function detectLocalStt(configuredModel = '') {
   const home = os.homedir();
 
   // 1. whisper.cpp (`whisper-cli` or `whisper-cpp`)
   for (const bin of ['whisper-cli', 'whisper-cpp']) {
     const found = await whichCmd(bin);
     if (found) {
-      const modelPath = findWhisperModelFile();
+      const modelPath = findWhisperModelFile(configuredModel);
       if (modelPath) {
         return {
           found: true,
@@ -143,12 +143,12 @@ export function cleanTranscriptOutput(rawText) {
     .filter((line) => line && !/^\d{4}-\d{2}-\d{2}T/.test(line) && !/^(Loading|Audio format:|Processing |whisper_)/i.test(line))
     .join(' ')
     .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\([^)]*music[^)]*\)/gi, ' ')
+    .replace(/\((?:music|background music|silence|gasping|laughing|applause|inaudible|no speech detected)\)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs = 12000 } = {}) {
+export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs = 12000, cpuOnly = false } = {}) {
   const info = sttInfo || (await detectLocalStt());
   if (!info.found) {
     return { ok: false, reason: 'no_local_stt', text: '', backend: 'none', durationMs: 0 };
@@ -160,7 +160,12 @@ export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs 
     if (info.backend === 'whisper.cpp') {
       const res = await execFileAsync(
         info.path,
-        ['-m', info.modelPath, '-f', wavPath, '--no-timestamps', '-l', 'en'],
+        [
+          '-m', info.modelPath, '-f', wavPath, '--no-timestamps', '-l', 'en',
+          '--beam-size', '3',
+          ...(cpuOnly ? ['--no-gpu', '--threads', '6'] : []),
+          '--prompt', 'Music studio terms: drum beat, bass line, piano chords, hi-hat, kick, snare, synth, guitar, arpeggio, tempo, BPM, hip hop, disco, verse, chorus, play, stop, add, mute, solo.',
+        ],
         { timeout: timeoutMs },
       );
       stdout = res.stdout;

@@ -46,6 +46,12 @@ The background `agy` process cannot answer interactive permission prompts. Check
 
 On a trusted host, add `"allowDawTools": true` to the existing JSON object in the project's local `.studio-config.json`, or create it with `{"allowDawTools":true}`. Restart the studio. This allows connected clients to direct the 19 named studio tools, including session edits, clearing tracks, loading presets and export. It leaves global CLI settings unchanged. The option defaults to off. To revoke access, set it to `false` and restart.
 
+### Local speech recognition
+
+For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a higher accuracy English model, set `whisperModel` to the absolute path of an installed model in the host's gitignored `.studio-config.json` and restart Helium. `HELIUM_WHISPER_MODEL` takes precedence. Larger models may need more time and memory. The setup status API reports the detected model filename.
+
+Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.
+
 ## Controls & Keyboard Shortcuts
 
 - Press **Space** or **M** once to listen, then speak naturally. Pause for about one second between ideas. The mic stays active between commands, including while the previous request is processing. Press the same key again to finish speaking and switch the mic off. Text fields accept spaces as usual.

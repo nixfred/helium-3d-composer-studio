@@ -110,6 +110,24 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     );
   });
 
+  it('cleans noise labels without rewriting musical requests', () => {
+    assert.equal(cleanTranscriptOutput('(gasping) [BLANK_AUDIO] (silence)'), '');
+    assert.equal(cleanTranscriptOutput('(background music) Add a drum beat.'), 'Add a drum beat.');
+    assert.equal(cleanTranscriptOutput('Keep the keys (music box).'), 'Keep the keys (music box).');
+  });
+
+  it('preserves a host-selected speech model across browser settings changes', async (t) => {
+    const { loadLocalConfig, saveLocalConfig } = await import('../server/setup.mjs');
+    const fs = (await import('node:fs')).default;
+    let file = '{"whisperModel":"/models/medium.en.bin","whisperCpuOnly":true}';
+    t.mock.method(fs, 'readFileSync', () => file);
+    t.mock.method(fs, 'writeFileSync', (_, value) => { file = value; });
+    saveLocalConfig('.', { whisperModel: '/untrusted', sttMode: 'local' });
+    assert.equal(loadLocalConfig('.').whisperModel, '/models/medium.en.bin');
+    assert.equal(loadLocalConfig('.').whisperCpuOnly, true);
+    assert.equal(loadLocalConfig('.').sttMode, 'local');
+  });
+
   it('#2: classifies casual chatter accurately without ever dropping musical requests', () => {
     for (const chatter of ['Nice.', "That's sick.", 'Whoa', 'Cool!', 'Yeah', 'Hold on', 'Love it', '   ']) {
       assert.equal(isCasualChatter(chatter), true, `Expected "${chatter}" to be casual chatter`);

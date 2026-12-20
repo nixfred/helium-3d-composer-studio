@@ -112,7 +112,7 @@ const server = http.createServer(async (req, res) => {
         ...(sttMode ? { sttMode: String(sttMode).trim() } : {}),
         ...(typeof chatterFilter === 'boolean' ? { chatterFilter } : {}),
       });
-      currentSttMode = saved.sttMode || 'auto';
+      currentSttMode = process.env.HELIUM_STT_MODE || saved.sttMode || 'auto';
       const resolved = await resolveAgyBinary(ROOT_DIR, String(agyBin || '').trim());
       if (resolved.found) {
         agyBridge.configure({
@@ -269,9 +269,12 @@ const server = http.createServer(async (req, res) => {
 
       // Issue #1: Optional Local Fast STT -> single-turn text prompt into agy (with graceful native fallback)
       if (currentSttMode !== 'native') {
-        if (!cachedSttInfo) cachedSttInfo = await detectLocalStt();
+        if (!cachedSttInfo) cachedSttInfo = await detectLocalStt(localCfg.whisperModel);
         if (cachedSttInfo.found) {
-          const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo);
+          const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo, {
+            timeoutMs: 25000,
+            cpuOnly: localCfg.whisperCpuOnly,
+          });
           if (localRes.ok) {
             if (!localRes.text) {
               res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -304,6 +307,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      if (currentSttMode === 'local') {
+        cachedSttInfo = null;
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Local transcription unavailable. Check the speech model in Setup.' }));
+        return;
+      }
       const result = await agyBridge.sendVoiceAudio(wavPath, { durationMs });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, ...result }));
