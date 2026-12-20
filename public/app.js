@@ -378,15 +378,51 @@ function createLogCard(entry) {
   return div;
 }
 
+const logHistory = document.getElementById('json-history');
+const logWidth = document.getElementById('json-width');
+let browsingLog = false;
+let fitFrame = 0;
+
+function fitLog() {
+  if (fitFrame) return;
+  fitFrame = requestAnimationFrame(() => {
+    fitFrame = 0;
+    const cards = [...jsonLog.children];
+    logHistory.textContent = browsingLog ? 'Live' : `History (${cards.length})`;
+    logHistory.setAttribute('aria-pressed', String(browsingLog));
+    for (const card of cards) card.hidden = false;
+    if (browsingLog || !cards.length) return;
+    // A live log should never start on the closing brace of an older event.
+    // Fit whole cards. One very large payload can scroll inside the panel.
+    jsonLog.scrollTop = 0;
+    const bottom = jsonLog.getBoundingClientRect().bottom - 8;
+    const firstPartial = cards.findIndex((card, i) => i > 0 && card.getBoundingClientRect().bottom > bottom);
+    if (firstPartial >= 0) {
+      for (const card of cards.slice(firstPartial)) card.hidden = true;
+    }
+  });
+}
+
+logHistory.addEventListener('click', () => {
+  browsingLog = !browsingLog;
+  jsonLog.scrollTop = 0;
+  fitLog();
+});
+logWidth.addEventListener('click', () => {
+  const wide = jsonPanel.classList.toggle('wide');
+  logWidth.textContent = wide ? 'Narrow' : 'Widen';
+  logWidth.setAttribute('aria-pressed', String(wide));
+  fitLog();
+});
+new ResizeObserver(fitLog).observe(jsonLog);
+
 function updateStreamCard(entry) {
   if (!entry?.id) return;
   showVoiceEntry(entry);
   const existing = jsonLog.querySelector(`[data-entry-id="${entry.id}"]`);
   if (existing) {
-    const following = jsonLog.scrollHeight - jsonLog.scrollTop - jsonLog.clientHeight < 8;
-    const replacement = createLogCard(entry);
-    existing.replaceWith(replacement);
-    if (following) jsonLog.scrollTop = jsonLog.scrollHeight;
+    existing.replaceWith(createLogCard(entry));
+    fitLog();
   }
 }
 
@@ -394,20 +430,18 @@ function renderStreamLog(entries) {
   latestVoice.hidden = true;
   delete latestVoice.dataset.id;
   showVoiceEntry(entries.findLast(e => e.event === 'voice.prompt' && e.status));
-  jsonLog.innerHTML = '';
-  for (const entry of entries.slice(-40)) {
-    jsonLog.appendChild(createLogCard(entry));
-  }
-  jsonLog.scrollTop = jsonLog.scrollHeight;
+  const previous = jsonLog.scrollTop;
+  const cards = entries.slice(-50).reverse().map(createLogCard);
+  jsonLog.replaceChildren(...cards);
+  jsonLog.scrollTop = browsingLog ? previous : 0;
+  fitLog();
 }
 
 function appendStreamCard(entry) {
   showVoiceEntry(entry);
-  jsonLog.appendChild(createLogCard(entry));
-  while (jsonLog.children.length > 50) {
-    jsonLog.removeChild(jsonLog.firstChild);
-  }
-  jsonLog.scrollTop = jsonLog.scrollHeight;
+  jsonLog.prepend(createLogCard(entry));
+  while (jsonLog.children.length > 50) jsonLog.lastChild.remove();
+  fitLog();
 }
 
 function renderTracks() {
