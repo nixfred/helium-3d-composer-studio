@@ -340,15 +340,40 @@ function renderHistoryControls() {
 // The tool call can be taller than the whole log. Keep the latest spoken
 // request visible independently of the scroll position of its JSON card.
 const latestVoice = document.getElementById('latest-voice');
+const editVoice = document.createElement('button');
+editVoice.type = 'button';
+editVoice.className = 'mute-btn';
+editVoice.textContent = 'Correct';
+editVoice.title = 'Edit the last transcript before sending it again';
+editVoice.addEventListener('click', () => {
+  if (promptInput.value) return;
+  promptInput.value = editVoice.value;
+  promptInput.focus();
+  promptInput.select();
+  editVoice.disabled = true;
+});
+promptInput.addEventListener('input', () => { editVoice.disabled = Boolean(promptInput.value); });
+
 function showVoiceEntry(entry) {
   if (!entry?.status || entry.event !== 'voice.prompt') return;
   if (Number(latestVoice.dataset.id) > entry.id) return;
   latestVoice.dataset.id = String(entry.id);
-  const actions = [entry.intent].flat().map(i => i?.action).filter(Boolean);
+  const actions = [entry.intent].flat().map(i => {
+    if (i?.action === 'session.control' && i.bpm) return `Tempo ${i.bpm} BPM`;
+    if (i?.action === 'session.control' && typeof i.playing === 'boolean') return i.playing ? 'Playing' : 'Paused';
+    if (i?.action === 'compose.generate_drums') return i.drumKit ? `Drums (${i.drumKit})` : 'Drums';
+    if (i?.action === 'compose.generate_bassline') return 'Bass line';
+    return i?.action;
+  }).filter(Boolean);
   const outcome = entry.status === 'Applied' ? actions.join(', ') : entry.status;
   const words = entry.transcript ? `“${entry.transcript}”` : '';
   const summary = ['Mic', words, outcome].filter(Boolean).join(' · ');
   latestVoice.textContent = latestVoice.title = summary;
+  if (entry.transcript && (entry.status === 'No action' || entry.status === 'Failed')) {
+    editVoice.value = entry.transcript;
+    editVoice.disabled = Boolean(promptInput.value);
+    latestVoice.append(' ', editVoice);
+  }
   latestVoice.hidden = false;
 }
 
@@ -841,6 +866,7 @@ promptForm.addEventListener('submit', async (e) => {
   const text = promptInput.value.trim();
   if (!text) return;
   promptInput.value = '';
+  editVoice.disabled = false;
   sendWs({ type: 'voice_prompt', transcript: text, source: 'voice_engine' });
 });
 
