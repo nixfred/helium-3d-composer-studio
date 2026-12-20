@@ -267,6 +267,28 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(ears.commands.length, 0);
   });
 
+  it('keeps one microphone entry through transcription, tool execution and completion', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session);
+    bridge.proc = { stdin: { writable: true, write() {} } };
+    const micEntry = session.beginMicPrompt();
+    assert.equal(micEntry.status, 'Transcribing');
+    const reply = bridge.sendVoicePrompt('Add a drum beat', { source: 'local_stt:whisper.cpp', micEntry });
+    assert.equal(micEntry.transcript, 'Add a drum beat');
+    assert.equal(micEntry.status, 'Working');
+    session.generateDrums({});
+    bridge._handleStdoutLine('{"event":"result","result":{"response":"Done"}}');
+    session.finishMicPrompt(micEntry, await reply);
+    assert.equal(micEntry.intent.action, 'compose.generate_drums');
+    assert.equal(micEntry.status, 'Applied');
+    assert.equal(session.streamLog.filter(e => e.event === 'voice.prompt').length, 1);
+    assert.equal(session.finishMicPrompt(session.beginMicPrompt()).status, 'No words detected');
+    assert.equal(session.finishMicPrompt(session.beginMicPrompt(), { error: true }).status, 'Failed');
+    const chatter = session.beginMicPrompt();
+    session.finishMicPrompt(chatter, await bridge.sendVoicePrompt('Nice', { micEntry: chatter }));
+    assert.equal(chatter.status, 'No action');
+  });
+
   it('#3: streams live agy step_update tool events and attaches resolved intents onto parent voice.prompt card', () => {
     const session = new StudioSession();
     const bridge = new AgyBridge(session, { cwd: process.cwd() });

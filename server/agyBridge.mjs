@@ -376,12 +376,12 @@ export class AgyBridge {
     }
   }
 
-  sendVoiceAudio(wavAbsPath, { durationMs = 0 } = {}) {
+  sendVoiceAudio(wavAbsPath, { durationMs = 0, micEntry } = {}) {
     if (!this.proc) {
       this.start();
     }
 
-    const streamEntry = this.session.logStreamEvent({
+    const streamEntry = micEntry || this.session.logStreamEvent({
       event: 'voice.prompt',
       inst: 'voice_engine',
       transcript: `🎙 Listening to studio mic (${(durationMs / 1000).toFixed(1)}s)…`,
@@ -408,10 +408,13 @@ export class AgyBridge {
     });
   }
 
-  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null } = {}) {
+  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry } = {}) {
+    const recordPrompt = (fields) => micEntry
+      ? this.session.updateMicPrompt(micEntry, { ...fields, status: 'Working' })
+      : this.session.logStreamEvent(fields);
     // Issue #2: Fast local chatter pre-filter (0ms queue delay, zero agy tokens)
     if (!humNotes && this.chatterFilter && isCasualChatter(transcript)) {
-      this.session.logStreamEvent({
+      recordPrompt({
         event: 'voice.prompt',
         inst: source,
         transcript: String(transcript || '').trim() || '(silence)',
@@ -429,7 +432,7 @@ export class AgyBridge {
       this.start();
     }
 
-    const streamEntry = this.session.logStreamEvent({
+    const streamEntry = recordPrompt({
       event: humNotes ? 'voice.hum' : 'voice.prompt',
       inst: source,
       transcript,

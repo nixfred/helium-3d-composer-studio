@@ -279,6 +279,26 @@ export class StudioSession extends EventEmitter {
     return event;
   }
 
+  beginMicPrompt() {
+    return this.logStreamEvent({
+      event: 'voice.prompt', inst: 'studio_mic', transcript: '', status: 'Transcribing',
+    });
+  }
+
+  updateMicPrompt(entry, patch) {
+    Object.assign(entry, patch);
+    this.emit('stream_update', entry);
+    return entry;
+  }
+
+  finishMicPrompt(entry, result = {}) {
+    const ignored = result.filtered || entry.intent?.action === 'chatter.ignored';
+    const status = result.error ? 'Failed'
+      : !entry.transcript || entry.transcript === '(no speech detected)' ? 'No words detected'
+      : ignored || !entry.intent ? 'No action' : 'Applied';
+    return this.updateMicPrompt(entry, { status });
+  }
+
   updateStreamIntent(eventId, intent) {
     const found = this.streamLog.find((e) => e.id === eventId);
     if (found) {

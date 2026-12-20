@@ -220,6 +220,21 @@ body.projection-mode .studio-drawer {
   white-space: pre;
 }
 
+#latest-voice {
+  background: rgba(0, 240, 255, 0.08);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 13px;
+  font: 600 13px/1.4 var(--mono);
+  color: var(--cyan);
+  overflow-wrap: anywhere;
+  max-height: 5.6em;
+  overflow: hidden;
+}
+
+.log-card.voice {
+  background: rgba(0, 240, 255, 0.075);
+}
+
 .json-log {
   flex: 1;
   overflow-y: auto;
