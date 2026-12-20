@@ -19,7 +19,7 @@
         </div>
 
         <div class="controls-bar">
-          <button id="btn-play" class="pill-btn active" title="Space">▶ Playing</button>
+          <button id="btn-play" class="pill-btn active" title="Play or pause (Shift+Space)" aria-keyshortcuts="Shift+Space">▶ Playing</button>
           <button id="btn-undo" class="pill-btn" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
           <button id="btn-redo" class="pill-btn" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
           <button id="btn-save-take" class="pill-btn" title="Save current groove as a named Take">★ Save Take</button>
@@ -81,6 +81,10 @@
 
       <!-- Bottom Prompt Dock + Minimal Projection Pill -->
       <footer class="bottom-zone">
+        <div id="voice-bar" hidden>
+          <span id="voice-activity"></span>
+          <span id="voice-heard" aria-live="polite"></span>
+        </div>
         <div id="interim-caption" class="interim-caption"></div>
 
         <div class="prompt-dock">
@@ -95,8 +99,8 @@
           </div>
 
           <form id="prompt-form" class="input-bar">
-            <button type="button" id="btn-mic" class="mic-btn" title="Tell Helium what to play. Pause to send or press M again." aria-keyshortcuts="M">
-              Voice command
+            <button type="button" id="btn-mic" class="mic-btn" title="Start continuous voice commands (Space or M)" aria-keyshortcuts="Space M" aria-pressed="false">
+              Listen · Space
             </button>
             <button type="button" id="btn-hum" class="mic-btn" title="Hum a melody to turn it into notes (H)" aria-keyshortcuts="H">
               Hum melody
@@ -186,7 +190,7 @@
           <div class="check-row">
             <span id="chk-ffmpeg-dot" class="chk-dot"></span>
             <div class="check-info">
-              <div class="check-title"><code>ffmpeg</code> (for voice commands)</div>
+              <div class="check-title"><code>ffmpeg</code> (optional for compressed uploads)</div>
               <div id="chk-ffmpeg-detail" class="check-detail">Checking…</div>
             </div>
           </div>
@@ -241,7 +245,7 @@
             <ol>
               <li>Install Google Antigravity CLI from <code>https://antigravity.google</code></li>
               <li>Sign in from your terminal: <code>agy login</code></li>
-              <li>For voice commands, install <code>ffmpeg</code> (<code>sudo apt install ffmpeg</code> / <code>brew install ffmpeg</code>)</li>
+              <li>Listen sends WAV directly. For compressed uploads, install <code>ffmpeg</code>.</li>
             </ol>
           </div>
 

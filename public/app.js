@@ -40,6 +40,28 @@ const midiSelect = document.getElementById('midi-select');
 const promptForm = document.getElementById('prompt-form');
 const promptInput = document.getElementById('prompt-input');
 const interimCaption = document.getElementById('interim-caption');
+const voiceBar = document.getElementById('voice-bar');
+const voiceActivity = document.getElementById('voice-activity');
+const voiceHeard = document.getElementById('voice-heard');
+
+function displayVoiceStatus(speaking, pending) {
+  const active = ears.speechActive;
+  const stateLabel = active ? (speaking ? 'Hearing you' : 'Listening') : 'Mic off';
+  const next = stateLabel + (pending ? ` · ${pending} pending` : '');
+  if (voiceActivity.textContent !== next) voiceActivity.textContent = next;
+  voiceBar.classList.toggle('hearing', Boolean(speaking && active));
+  const hidden = !active && !pending && !voiceHeard.textContent;
+  if (voiceBar.hidden !== hidden) voiceBar.hidden = hidden;
+}
+
+function displayTranscript(text) {
+  if (!text) return;
+  const noise = /^(?:\([^()]+\)\s*)+$/.test(text);
+  voiceHeard.textContent = noise ? 'No words detected. Try speaking closer.' : `Heard “${text}”`;
+  voiceHeard.title = voiceHeard.textContent;
+  voiceBar.hidden = false;
+}
+
 const statusPill = document.getElementById('status-pill');
 const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
@@ -202,6 +224,9 @@ function connectWs() {
       updateStatusPill();
     } else if (msg.type === 'stream') {
       appendStreamCard(msg.data);
+      if (ears.upload && msg.data?.inst?.startsWith('local_stt:')) {
+        displayTranscript(msg.data.transcript);
+      }
     } else if (msg.type === 'stream_update') {
       updateStreamCard(msg.data);
     } else if (msg.type === 'agy_status') {
@@ -223,6 +248,7 @@ function connectWs() {
   };
 
   ws.onclose = () => {
+    ears.stopSpeech(false);
     cancelVocalCountIn();
     statusDot.className = 'status-dot';
     statusText.textContent = 'Reconnecting to studio server…';
@@ -369,7 +395,7 @@ function renderTracks() {
     empty.className = 'track-card';
     empty.innerHTML = `
       <div class="track-name">No tracks yet</div>
-      <div class="track-meta">Choose Voice command (M) and say “Add a disco beat” or type a request below.</div>
+      <div class="track-meta">Press Space once to listen. Say “Add a disco beat” and pause between commands.</div>
     `;
     tracksRail.appendChild(empty);
     return;
@@ -465,34 +491,33 @@ function updateStatusPill() {
 // Dual-Path Ears (Talk Audio -> Gemini Helium Native Audio + Hum-to-MIDI)
 const ears = new StudioEars({
   getBpm: () => state?.bpm || 122,
-  onVoiceAudio: async (blob, durationMs) => {
-    ensureAudioUnlocked();
-    try {
-      const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': blob.type || 'audio/webm' },
-        body: blob,
-      });
-      const data = await resp.json();
-      if (!data.ok) {
-        interimCaption.textContent = `Voice error: ${data.error || 'failed'}`;
-      } else {
-        showCommandReply(data);
-      }
-    } catch (err) {
-      interimCaption.textContent = `Voice upload error: ${err.message}`;
-    }
+  onVoiceAudio: async (blob, durationMs, signal) => {
+    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type },
+      body: blob,
+      signal,
+    });
+    const data = await resp.json();
+    if (signal.aborted) return;
+    if (!resp.ok || !data.ok) throw new Error(data.error || 'Upload failed');
+    const words = data.transcript || data.response?.match(/Transcript:\s*"([^"]+)"/i)?.[1];
+    displayTranscript(words);
+    showCommandReply(data);
   },
+  onLevel: displayVoiceStatus,
   onInterim: (text) => {
     interimCaption.textContent = text || '';
   },
   onSpeechStatus: (active, label) => {
     syncMicControls();
     btnMic.classList.toggle('live', active);
-    btnMic.textContent = active ? 'Send command' : 'Voice command';
-    if (!active && label && label !== 'Mic off') {
-      interimCaption.textContent = label;
-    }
+    btnMic.textContent = active ? 'Stop · Space' : ears.listener ? 'Cancel · Space' : 'Listen · Space';
+    btnMic.setAttribute('aria-pressed', String(active));
+    btnMic.title = active ? 'Stop listening (Space). Escape discards unfinished speech.' : 'Start continuous voice commands (Space or M)';
+    if (!active && label !== 'Mic off') interimCaption.textContent = label;
+    if (active || label === 'Mic off') interimCaption.textContent = '';
+    displayVoiceStatus(false, ears.commands.length);
     updateStatusPill();
   },
   onHumNote: (noteObj) => {
@@ -543,8 +568,8 @@ let micOpening = false;
 
 function syncMicControls() {
   btnMic.disabled = micOpening || ears.vocalActive || ears.humActive;
-  btnHum.disabled = micOpening || ears.vocalActive || ears.speechActive;
-  btnVocal.disabled = micOpening || ears.speechActive || ears.humActive;
+  btnHum.disabled = micOpening || ears.vocalActive || Boolean(ears.listener);
+  btnVocal.disabled = micOpening || Boolean(ears.listener) || ears.humActive;
 }
 
 function cancelVocalCountIn() {
@@ -575,7 +600,24 @@ async function toggleMicMode(toggle) {
   }
 }
 
-btnMic.addEventListener('click', () => toggleMicMode(() => ears.toggleSpeech()));
+btnMic.addEventListener('click', async () => {
+  if (ears.listener) {
+    ears.stopSpeech(true);
+    return;
+  }
+  if (ws?.readyState !== WebSocket.OPEN) {
+    interimCaption.textContent = 'Wait for the studio to reconnect before listening.';
+    return;
+  }
+  cancelVocalCountIn();
+  if (ears.humActive || ears.vocalActive) return;
+  // Begin in the original keyboard or pointer gesture. The mic stays live
+  // until stopped, independent of the playback transport and response time.
+  ensureAudioUnlocked().catch((err) => { interimCaption.textContent = err.message; });
+  await ears.startSpeech();
+});
+
+window.addEventListener('pagehide', () => ears.stopSpeech(false));
 
 btnHum.addEventListener('click', () => toggleMicMode(async () => {
   const active = await ears.toggleHum();
@@ -825,7 +867,7 @@ function renderSetupStatus(info) {
   chkFfmpegDot.className = `chk-dot ${info.ffmpegFound ? 'ok' : 'warn'}`;
   chkFfmpegDetail.textContent = info.ffmpegFound
     ? `Installed: ${info.ffmpegPath}`
-    : 'Install ffmpeg for voice commands. Hum melody and text prompts still work.';
+    : 'Optional for compressed uploads. Listen sends WAV audio directly.';
 
   chkSttDot.className = `chk-dot ${info.sttFound ? 'ok' : 'warn'}`;
   chkSttDetail.textContent = info.sttFound
@@ -923,9 +965,13 @@ setupForm.addEventListener('submit', async (e) => {
 
 // Keyboard shortcuts (ignored while typing inside input or setup modal)
 window.addEventListener('keydown', async (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Escape' && (ears.listener || ears.commands.length)) {
+    ears.stopSpeech(false);
+    return;
+  }
   if (
-    document.activeElement === promptInput ||
-    document.activeElement === setupAgyBinInput ||
+    e.target?.closest?.('input, textarea, select, [contenteditable="true"]') ||
     !setupModal.classList.contains('hidden')
   ) {
     if (e.key === 'Escape' && !setupModal.classList.contains('hidden')) {
@@ -952,15 +998,17 @@ window.addEventListener('keydown', async (e) => {
   }
   if (e.repeat && ['m', 'h', 'v'].includes(e.key.toLowerCase())) return;
   if (e.key === 'Escape' && cancelVocalCountIn()) return;
-  if (e.code === 'Space') {
+  if (e.code === 'Space' || e.key === ' ') {
     e.preventDefault();
-    btnPlay.click();
+    if (e.repeat) return;
+    if (e.shiftKey) btnPlay.click();
+    else btnMic.click();
   } else if (e.key.toLowerCase() === 'f') {
     toggleProjectionMode();
   } else if (e.key.toLowerCase() === 'j') {
     btnJson.click();
   } else if (e.key.toLowerCase() === 'm') {
-    btnMic.click();
+    if (!e.repeat) btnMic.click();
   } else if (e.key.toLowerCase() === 'h') {
     btnHum.click();
   } else if (e.key.toLowerCase() === 'v') {

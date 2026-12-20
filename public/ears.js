@@ -1,6 +1,5 @@
 // Dual-Path Ears for Helium · 3D Composer Studio:
-// 1) Universal Talk Mic (getUserMedia + MediaRecorder + live level meter + smart silence-end)
-//    Works in ALL browsers (Chrome, Chromium, Firefox, Brave, Edge) — Gemini Helium listens directly to the audio!
+// 1) Continuous speech commands, split on pauses without closing the mic.
 // 2) Live Hum / Sing Pitch-to-MIDI Capture (Autocorrelation Hz -> quantized note list)
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -96,9 +95,103 @@ export function computeFrameStats(buf) {
   return { rms, zcr, isSpeechFrame };
 }
 
+// This module also runs in the audio rendering thread. Keep the mic off the
+// speaker graph and deliver uniform frames even when the visualizer is idle.
+const FRAME_MS = 32;
+if (typeof AudioWorkletProcessor !== 'undefined') {
+  class CommandInput extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.size = Math.round(sampleRate * FRAME_MS / 1000);
+      this.frame = new Float32Array(this.size);
+      this.offset = 0;
+    }
+
+    process(inputs) {
+      const channel = inputs[0]?.[0];
+      if (!channel) return true;
+      for (const sample of channel) {
+        this.frame[this.offset++] = sample;
+        if (this.offset === this.size) {
+          this.port.postMessage(this.frame, [this.frame.buffer]);
+          this.frame = new Float32Array(this.size);
+          this.offset = 0;
+        }
+      }
+      return true;
+    }
+  }
+  registerProcessor('helium-command-input', CommandInput);
+}
+
+// Keep a short lead-in so the first consonant survives speech detection.
+// Pauses finish an utterance, never the microphone session.
+export class SpeechSegments {
+  constructor() {
+    this.noise = 0.0015;
+    this.reset();
+  }
+
+  reset() {
+    this.frames = [];
+    this.recent = [];
+    this.speaking = false;
+    this.quiet = 0;
+  }
+
+  push(frame) {
+    const { rms, zcr } = computeFrameStats(frame);
+    const threshold = Math.min(0.024, Math.max(0.004, this.noise * 3));
+    const voiced = rms > threshold && zcr > 0.002 && zcr < 0.4;
+    this.frames.push(frame);
+    if (!this.speaking) {
+      if (!voiced) this.noise += 0.04 * (Math.min(rms, 0.008) - this.noise);
+      if (this.frames.length > 14) this.frames.shift();
+      // At least three speech frames in the last six, not three isolated clicks.
+      this.recent.push(Number(voiced));
+      if (this.recent.length > 6) this.recent.shift();
+      if (this.recent.reduce((sum, value) => sum + value, 0) < 3) return null;
+      this.speaking = true;
+    }
+    this.quiet = voiced ? 0 : this.quiet + 1;
+    if (this.quiet * FRAME_MS >= 950 || this.frames.length * FRAME_MS >= 12000) {
+      return this.finish();
+    }
+    return null;
+  }
+
+  finish() {
+    const frames = this.speaking ? this.frames : null;
+    this.reset();
+    return frames;
+  }
+}
+
+// Match the same 16 kHz mono WAV format as the server's audio converter.
+async function encodeCommand(frames, rate) {
+  const { encodeAudioBufferToWav } = await import('./wavExporter.js');
+  const length = frames.length * frames[0].length;
+  const context = new OfflineAudioContext(1, Math.ceil(length * 16000 / rate), 16000);
+  const source = context.createBufferSource();
+  const buffer = context.createBuffer(1, length, rate);
+  const pcm = buffer.getChannelData(0);
+  frames.forEach((frame, i) => pcm.set(frame, i * frame.length));
+  source.buffer = buffer;
+  source.connect(context.destination);
+  source.start();
+  const rendered = await context.startRendering();
+  const samples = rendered.getChannelData(0);
+  let peak = 0;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  const gain = Math.min(8, 0.9 / Math.max(peak, 0.001));
+  for (let i = 0; i < samples.length; i++) samples[i] *= gain;
+  return new Blob([encodeAudioBufferToWav(rendered)], { type: 'audio/wav' });
+}
+
 export class StudioEars {
   constructor({
     onVoiceAudio,
+    onLevel,
     onInterim,
     onSpeechStatus,
     onHumNote,
@@ -108,6 +201,7 @@ export class StudioEars {
     getBpm,
   }) {
     this.onVoiceAudio = onVoiceAudio || (() => {});
+    this.onLevel = onLevel || (() => {});
     this.onInterim = onInterim || (() => {});
     this.onSpeechStatus = onSpeechStatus || (() => {});
     this.onHumNote = onHumNote || (() => {});
@@ -116,19 +210,10 @@ export class StudioEars {
     this.onVocalFinished = onVocalFinished || (() => {});
     this.getBpm = getBpm || (() => 122);
 
-    // Talk recording state (universal getUserMedia + MediaRecorder)
     this.speechActive = false;
-    this.talkStream = null;
-    this.talkCtx = null;
-    this.talkAnalyser = null;
-    this.talkRecorder = null;
-    this.talkChunks = [];
-    this.talkRaf = null;
-    this.talkStartTime = 0;
-    this.heardVoiceInClip = false;
-    this.speechFrames = 0;
-    this.peakRms = 0;
-    this.lastVoiceTime = 0;
+    this.listener = null;
+    this.commands = [];
+    this.upload = null;
 
     // Live vocal take recording state (#10)
     this.vocalActive = false;
@@ -153,144 +238,110 @@ export class StudioEars {
   }
 
   async toggleSpeech() {
-    if (this.speechActive) {
-      this.stopSpeech(true);
-    } else {
-      await this.startSpeech();
-    }
+    if (this.listener) this.stopSpeech(true);
+    else await this.startSpeech();
     return this.speechActive;
   }
 
   async startSpeech() {
-    if (this.speechActive) return;
+    if (this.listener) return;
     if (this.humActive) this.stopHum();
-
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      this.onSpeechStatus(false, 'Microphone recording is unavailable in this browser.');
-      return;
-    }
-
+    const session = { segments: new SpeechSegments() };
+    this.listener = session;
+    this.onSpeechStatus(false, 'Opening microphone…');
     try {
-      this.talkStream = await navigator.mediaDevices.getUserMedia({
+      if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') {
+        throw new Error('Use HTTPS or localhost in a browser with Web Audio support.');
+      }
+      const ctx = new AudioContext();
+      session.ctx = ctx;
+      await ctx.resume();
+      if (this.listener !== session) return;
+      await ctx.audioWorklet.addModule(import.meta.url);
+      if (this.listener !== session) return;
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-    } catch (err) {
-      this.onSpeechStatus(false, `Mic error: ${err.message}`);
-      return;
-    }
-
-    const mimeType = pickSupportedRecorderMime();
-    this.talkChunks = [];
-    this.talkRecorder = mimeType
-      ? new MediaRecorder(this.talkStream, { mimeType })
-      : new MediaRecorder(this.talkStream);
-
-    this.talkRecorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) this.talkChunks.push(e.data);
-    };
-
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.talkCtx = new AudioCtx();
-    const src = this.talkCtx.createMediaStreamSource(this.talkStream);
-    this.talkAnalyser = this.talkCtx.createAnalyser();
-    this.talkAnalyser.fftSize = 1024;
-    src.connect(this.talkAnalyser);
-
-    this.speechActive = true;
-    this.talkStartTime = performance.now();
-    this.heardVoiceInClip = false;
-    this.speechFrames = 0;
-    this.peakRms = 0;
-    this.lastVoiceTime = this.talkStartTime;
-
-    this.talkRecorder.start(150);
-    this.onSpeechStatus(true, 'Recording');
-
-    const buf = new Float32Array(this.talkAnalyser.fftSize);
-    const meterLoop = () => {
-      if (!this.speechActive) return;
-      this.talkAnalyser.getFloatTimeDomainData(buf);
-      const { rms, isSpeechFrame } = computeFrameStats(buf);
-      const now = performance.now();
-      const elapsedSec = ((now - this.talkStartTime) / 1000).toFixed(1);
-
-      const bars = Math.min(8, Math.round(rms * 55));
-      const meter = '█'.repeat(bars) + '░'.repeat(8 - bars);
-      this.onInterim(`🎙 Recording ${elapsedSec}s [${meter}] — pause or press M to send`);
-
-      if (rms > this.peakRms) this.peakRms = rms;
-      if (isSpeechFrame) {
-        this.speechFrames++;
-        if (this.speechFrames >= 3) {
-          this.heardVoiceInClip = true;
-          this.lastVoiceTime = now;
-        }
-      }
-
-      // Auto-send after 1.35s of silence once speech was detected, or at 10s safety cap
-      const silenceMs = now - this.lastVoiceTime;
-      const totalMs = now - this.talkStartTime;
-      if ((this.heardVoiceInClip && silenceMs > 1350 && totalMs > 900) || totalMs > 10000) {
-        this.stopSpeech(true);
+      if (this.listener !== session) {
+        stream.getTracks().forEach((track) => track.stop());
         return;
       }
-
-      this.talkRaf = requestAnimationFrame(meterLoop);
-    };
-    meterLoop();
+      session.stream = stream;
+      const input = new AudioWorkletNode(ctx, 'helium-command-input', {
+        numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
+      });
+      session.input = input;
+      const fail = () => {
+        if (this.listener !== session) return;
+        this.stopSpeech(false);
+        this.onSpeechStatus(false, 'Microphone disconnected. Press Space to listen again.');
+      };
+      input.onprocessorerror = fail;
+      stream.getAudioTracks().forEach((track) => track.addEventListener('ended', fail, { once: true }));
+      input.port.onmessage = ({ data }) => {
+        if (this.listener !== session) return;
+        const frames = session.segments.push(data);
+        if (frames) this.queueCommand(frames, ctx.sampleRate);
+        this.onLevel(session.segments.speaking, this.commands.length);
+      };
+      session.source = ctx.createMediaStreamSource(stream);
+      session.source.connect(input);
+      this.speechActive = true;
+      this.onSpeechStatus(true, 'Listening');
+    } catch (err) {
+      if (this.listener !== session) return;
+      this.stopSpeech(false);
+      this.onSpeechStatus(false, `Microphone: ${err.message}`);
+    }
   }
 
   stopSpeech(sendAudio = true) {
-    if (!this.speechActive) return;
+    const session = this.listener;
+    this.listener = null;
     this.speechActive = false;
-
-    if (this.talkRaf) cancelAnimationFrame(this.talkRaf);
-    const durationMs = Math.max(100, Math.round(performance.now() - this.talkStartTime));
-    const hasSpeech = this.heardVoiceInClip || (this.speechFrames >= 3 && this.peakRms > 0.028);
-    const recorder = this.talkRecorder;
-    const stream = this.talkStream;
-    const ctx = this.talkCtx;
-    this.talkRecorder = null;
-    this.talkStream = null;
-    this.talkCtx = null;
-
+    if (!sendAudio) {
+      this.commands.length = 0;
+      this.upload?.abort();
+    }
+    if (!session) return;
+    session.input?.port.close();
+    session.source?.disconnect();
+    session.stream?.getTracks().forEach((track) => track.stop());
+    session.ctx?.close().catch(() => {});
+    const frames = session.segments.finish();
+    if (sendAudio && frames) this.queueCommand(frames, session.ctx.sampleRate);
     this.onSpeechStatus(false, 'Mic off');
+  }
 
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.onstop = () => {
-        const mimeType = recorder.mimeType || 'audio/webm';
-        const blob = new Blob(this.talkChunks, { type: mimeType });
-        this.talkChunks = [];
-        stream?.getTracks().forEach((t) => t.stop());
-        ctx?.close().catch(() => {});
+  queueCommand(frames, rate) {
+    if (this.commands.length >= 6) {
+      this.onInterim('Voice queue full. Please repeat the last command when the queue clears.');
+      return;
+    }
+    this.commands.push({ frames, rate });
+    this.drainCommands();
+  }
 
-        // Issue #2: Client-side silence / accidental click gate before upload
-        if (sendAudio && !hasSpeech) {
-          this.onInterim('🎙 Silence / click ignored locally');
-          setTimeout(() => {
-            this.onInterim('');
-          }, 1800);
-          return;
-        }
-
-        if (sendAudio && blob.size > 400) {
-          this.onInterim('🎙 Sending voice clip to studio…');
-          this.onVoiceAudio(blob, durationMs);
-        } else {
-          this.onInterim('');
-        }
-      };
+  async drainCommands() {
+    if (this.upload) return;
+    while (this.commands.length) {
+      const command = this.commands[0];
+      const controller = new AbortController();
+      this.upload = controller;
       try {
-        recorder.stop();
-      } catch {
-        stream?.getTracks().forEach((t) => t.stop());
-        ctx?.close().catch(() => {});
-        this.onInterim('');
+        const { frames, rate } = command;
+        const duration = Math.round(frames.length * frames[0].length * 1000 / rate);
+        const blob = await encodeCommand(frames, rate);
+        if (!controller.signal.aborted) {
+          await this.onVoiceAudio(blob, duration, controller.signal);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) this.onInterim(`Voice command failed: ${err.message}`);
+      } finally {
+        if (this.commands[0] === command) this.commands.shift();
+        this.upload = null;
+        this.onLevel(this.listener?.segments.speaking || false, this.commands.length);
       }
-    } else {
-      stream?.getTracks().forEach((t) => t.stop());
-      ctx?.close().catch(() => {});
-      this.onInterim('');
     }
   }
 

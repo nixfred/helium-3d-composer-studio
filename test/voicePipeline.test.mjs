@@ -7,7 +7,7 @@ import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { computeFrameStats, detectPitchHz, StudioEars } from '../public/ears.js';
+import { computeFrameStats, detectPitchHz, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
@@ -186,6 +186,67 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
       hiss[i] = (i % 2 === 0 ? 1 : -1) * 0.1;
     }
     assert.equal(computeFrameStats(hiss).isSpeechFrame, false);
+  });
+
+  it('separates quiet phrases, keeps the lead-in, and waits through long silence', () => {
+    const segments = new SpeechSegments();
+    const silent = new Float32Array(1536);
+    const voice = silent.map((_, i) => 0.012 * Math.sin(2 * Math.PI * 185 * i / 48000));
+    const captures = [];
+    const feed = (frame, n) => {
+      for (let i = 0; i < n; i++) {
+        const result = segments.push(frame);
+        if (result) captures.push(result);
+      }
+    };
+    feed(silent, 360);
+    feed(voice, 1);
+    feed(silent, 60);
+    assert.equal(captures.length, 0);
+    feed(voice, 12);
+    feed(silent, 12);
+    feed(voice, 10);
+    feed(silent, 40);
+    feed(voice, 15);
+    feed(silent, 40);
+    assert.equal(captures.length, 2);
+    assert.equal(captures[0][0], silent);
+    assert.equal(captures[0].filter((v) => v === voice).length, 22);
+    assert.equal(captures[1].filter((v) => v === voice).length, 15);
+    assert.equal(segments.finish(), null);
+  });
+
+  it('bounds continuous speech without closing the listener or sending the same samples twice', () => {
+    const segments = new SpeechSegments();
+    const frame = Float32Array.from({ length: 512 }, (_, i) => 0.1 * Math.sin(i / 10));
+    const commands = [];
+    for (let i = 0; i < 420; i++) {
+      const ready = segments.push(frame);
+      if (ready) commands.push(ready);
+    }
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0].length, 375);
+    assert.equal(segments.finish().length, 45);
+    assert.equal(segments.finish(), null);
+  });
+
+  it('releases the mic and discards unsent commands on cancellation', () => {
+    const ears = new StudioEars({});
+    let stops = 0;
+    ears.listener = {
+      stream: { getTracks: () => [{ stop: () => stops++ }] },
+      segments: new SpeechSegments(),
+    };
+    ears.speechActive = true;
+    ears.commands.push({});
+    const request = new AbortController();
+    ears.upload = request;
+    ears.stopSpeech(false);
+    ears.stopSpeech(false);
+    assert.equal(stops, 1);
+    assert.equal(request.signal.aborted, true);
+    assert.equal(ears.speechActive, false);
+    assert.equal(ears.commands.length, 0);
   });
 
   it('#3: streams live agy step_update tool events and attaches resolved intents onto parent voice.prompt card', () => {

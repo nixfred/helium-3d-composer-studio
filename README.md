@@ -16,7 +16,7 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
   - **Web Audio Synth Engine + Web MIDI Out (`audioEngine.js`)**: Procedural disco piano, drawbar organ, warm pad, octave disco bass, synth/acid bass, sparkling FM arpeggiator, expressive lead synth, and synthesized 4-on-the-floor drums, plus optional live Web MIDI routing to external DAWs (Ableton, Reaper, FL Studio, etc.).
   - **Three.js 3D Visualizer (`visualizer.js`)**: Neon concentric ring tunnel, rhythm-game cyan MIDI highway lane, floating slabs, waveform dashes, gold discs, block clusters, and pulsing central core.
   - **Microphone modes (`ears.js`)**
-    - **Voice command** uses the browser recorder and sends the clip after a pause. The server converts it with `ffmpeg` for local transcription or Gemini audio.
+    - **Listen** keeps the microphone open after a single press of Space. The browser detects pauses and queues each spoken phrase as a separate mono WAV. The last recognized words appear above the prompt. Audio is sent to the studio for the selected transcription provider.
     - **Hum melody** uses autocorrelation to detect pitches and transcribe them onto `topLine`.
     - **Record loop** captures a vocal take for local playback in the recording tab.
 
@@ -24,7 +24,7 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 
 - **Node.js 20+**
 - **Google Antigravity CLI (`agy`)** signed in via `agy login`
-- **`ffmpeg`** installed on your `PATH` (used to convert browser mic recordings to 16kHz `.wav` for native Helium listening)
+- The browser sends 16 kHz mono WAV directly. Install `ffmpeg` for clients that send compressed audio.
 
 ## Quick Start
 
@@ -38,7 +38,7 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
    npm start
    ```
 4. Open **http://127.0.0.1:4321** in your browser. If `agy` is not found or not signed in yet, an **Initial Setup Screen** will open automatically so you can verify `agy` / `ffmpeg` status or link a custom local `agy` binary path (stored locally in gitignored `.studio-config.json`). You can also reopen it anytime via **⚙ Setup** in the top bar.
-5. Click once to enable Web Audio, and start talking (`M`), humming (`H`), typing, or clicking the quick jam chips.
+5. Press Space to start listening. You can also hum with H, type a request or use the quick prompts.
 
 ### When commands get transcribed but the music does not change
 
@@ -48,8 +48,9 @@ On a trusted host, add `"allowDawTools": true` to the existing JSON object in th
 
 ## Controls & Keyboard Shortcuts
 
-- `Space` — Play / Pause live loop
-- `M` opens **Voice command**. Say “Add a disco beat” and pause, or press M again to send. The recording goes to the command processor.
+- Press **Space** or **M** once to listen, then speak naturally. Pause for about one second between ideas. The mic stays active between commands, including while the previous request is processing. Press the same key again to finish speaking and switch the mic off. Text fields accept spaces as usual.
+- **Escape** discards unfinished speech and queued commands. A request the server already received may still run. Closing the page or losing the studio connection releases the microphone. Listening requires a fresh gesture after reconnecting.
+- **Shift+Space** toggles playback independently of listening.
 - `H` opens **Hum melody**. Hum a tune, then press H again to turn the pitches into notes.
 - `V` starts **Record loop**. After four clicks the studio records your voice and plays it back every loop. Use **MUTE** on the vocals track to silence it. The audio stays in the recording tab.
 - `J` — Toggle `JSON_STREAM` overlay
