@@ -533,6 +533,13 @@ body.projection-mode .studio-drawer {
   text-shadow: 0 0 12px rgba(0, 240, 255, 0.65);
 }
 
+.interim-caption:not(:empty) {
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(5, 4, 14, 0.92);
+  line-height: 1.4;
+}
+
 @keyframes pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.45); opacity: 0.6; }
