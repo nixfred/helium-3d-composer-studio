@@ -408,7 +408,36 @@ export class AgyBridge {
     });
   }
 
-  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry } = {}) {
+  // Only unambiguous, complete commands go to the existing manual controls.
+  // Preserve the current patches. Leave qualifiers and multi-part edits to agy.
+  quickControl(transcript) {
+    const command = String(transcript).trim().toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ');
+    const { tracks } = this.session.state;
+    if (/^(?:play|start|resume|pause|stop)(?: (?:the |your )?(?:music|song|track|playback))?$/.test(command)) {
+      const playing = !/^(pause|stop)/.test(command);
+      return () => {
+        this.session.sessionControl({ playing });
+        return playing ? 'Playback started.' : 'Playback paused.';
+      };
+    }
+    if (/^(?:add|try|play|bring in) (?:a |the |some )?(?:drums|drum ?beat)$/.test(command)) {
+      if (tracks.drums && tracks.drums.role !== 'drums') return null;
+      return () => {
+        const result = this.session.generateDrums({});
+        return `Drums playing (${result.drumKit}, ${result.noteCount} notes).`;
+      };
+    }
+    if (/^(?:add|try|play|bring in) (?:a |the |some )?bass(?: ?line)?$/.test(command)) {
+      if (tracks.bass && tracks.bass.role !== 'bass') return null;
+      return () => {
+        const result = this.session.generateBassline({ instrument: tracks.bass?.inst });
+        return `Bass playing (${result.inst}, ${result.noteCount} notes).`;
+      };
+    }
+    return null;
+  }
+
+  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false } = {}) {
     const recordPrompt = (fields) => micEntry
       ? this.session.updateMicPrompt(micEntry, { ...fields, status: 'Working' })
       : this.session.logStreamEvent(fields);
@@ -428,16 +457,26 @@ export class AgyBridge {
       });
     }
 
-    if (!this.proc) {
-      this.start();
-    }
-
     const streamEntry = recordPrompt({
       event: humNotes ? 'voice.hum' : 'voice.prompt',
       inst: source,
       transcript,
       ...(humNotes ? { notes: humNotes } : {}),
     });
+
+    if (quickVoice && !humNotes && !this.inFlight && !this.queue.length) {
+      const run = this.quickControl(transcript);
+      if (run) {
+        this.session.setActivePromptEventId(streamEntry.id);
+        try {
+          return Promise.resolve({ response: run(), direct: true });
+        } finally {
+          this.session.setActivePromptEventId(null);
+        }
+      }
+    }
+
+    if (!this.proc) this.start();
 
     const content = humNotes
       ? [

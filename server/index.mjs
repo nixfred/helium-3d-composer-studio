@@ -295,6 +295,7 @@ const server = http.createServer(async (req, res) => {
               return;
             }
             const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
+              quickVoice: localCfg.quickVoice === true,
               source: `local_stt:${localRes.backend}`,
               micEntry,
             });

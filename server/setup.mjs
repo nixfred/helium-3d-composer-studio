@@ -28,6 +28,7 @@ export function loadLocalConfig(rootDir) {
       whisperCpuOnly: parsed.whisperCpuOnly === true,
       sttMode: ALLOWED_STT_MODES.has(parsed.sttMode) ? parsed.sttMode : 'auto',
       chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
+      quickVoice: parsed.quickVoice === true,
       allowDawTools: parsed.allowDawTools === true,
     };
   } catch {
@@ -45,6 +46,7 @@ export function saveLocalConfig(rootDir, patch) {
     ...(current.whisperCpuOnly ? { whisperCpuOnly: true } : {}),
     sttMode: ALLOWED_STT_MODES.has(patch.sttMode) ? patch.sttMode : current.sttMode,
     chatterFilter: typeof patch.chatterFilter === 'boolean' ? patch.chatterFilter : current.chatterFilter,
+    ...(current.quickVoice ? { quickVoice: true } : {}),
     // Only the host operator can opt in. Never accept grants from a setup request.
     allowDawTools: current.allowDawTools,
   };

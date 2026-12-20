@@ -54,6 +54,8 @@ Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads
 
 On first launch the studio starts with **Electric Hip Hop**, a 94 BPM loop in F minor. Existing projects, including saved empty sessions, still restore first. Choose the preset again from the Presets menu, or undo the initial load for a blank canvas.
 
+For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. Longer requests and edits during a pending composer turn follow the normal queue.
+
 ## Controls & Keyboard Shortcuts
 
 - Press **Space** or **M** once to listen, then speak naturally. Pause for about one second between ideas. The mic stays active between commands, including while the previous request is processing. Press the same key again to finish speaking and switch the mic off. Text fields accept spaces as usual.
