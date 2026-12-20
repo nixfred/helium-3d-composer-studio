@@ -492,7 +492,7 @@ export const DAW_TOOLS = [
   {
     name: 'session_load_preset',
     description:
-      'Load one of the curated Starter Jam Presets (electric-hip-hop, disco-d-minor, french-house, midnight-synthwave, funk-pocket, lofi-chill).',
+      'Load one of the curated Starter Jam Presets (afterhours-techno, electric-hip-hop, disco-d-minor, french-house, midnight-synthwave, funk-pocket, lofi-chill).',
     inputSchema: {
       type: 'object',
       properties: {

@@ -55,7 +55,7 @@ if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE) {
   if (fs.existsSync(AUTOSAVE_FILE)) {
     session.restoreAutoSave(AUTOSAVE_FILE);
   } else {
-    session.loadPreset('electric-hip-hop');
+    session.loadPreset('afterhours-techno');
   }
 }
 const agyBridge = new AgyBridge(session, {

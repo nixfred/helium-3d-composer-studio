@@ -52,7 +52,7 @@ For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a
 
 Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.
 
-On first launch the studio starts with **Electric Hip Hop**, a 94 BPM loop in F minor. Existing projects, including saved empty sessions, still restore first. Choose the preset again from the Presets menu, or undo the initial load for a blank canvas.
+New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E minor. Existing saves still load first. Undo the first load for an empty canvas or choose the song from Presets. Electric Hip Hop remains available as a preset.
 
 For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. Longer requests and edits during a pending composer turn follow the normal queue.
 

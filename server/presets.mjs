@@ -2,6 +2,49 @@
 
 export const STARTER_PRESETS = [
   {
+    id: 'afterhours-techno',
+    name: 'Afterhours Techno',
+    description: 'Driving 909 kick, resonant acid bass, pulsing Juno chords and a bright synth sequence',
+    key: 'E minor',
+    bpm: 128,
+    bars: 8,
+    style: 'techno',
+    voicing: 'close',
+    swing: 0.07,
+    humanize: 0.14,
+    drumFill: true,
+    progression: [
+      { chord: 'Em', bars: 2 },
+      { chord: 'Cmaj7', bars: 1 },
+      { chord: 'D', bars: 1 },
+      { chord: 'Em7', bars: 2 },
+      { chord: 'Am7', bars: 1 },
+      { chord: 'B7', bars: 1 },
+    ],
+    visuals: {
+      palette: 'neon_emerald', showGoldDiscs: false, showBlockClusters: true,
+      tunnelSpeed: 1.25, coreGlow: 0.9,
+    },
+    tracks: {
+      drums: {
+        role: 'drums', inst: 'disco_drums', gain: 0.88,
+        fx: { drumKit: '909', filterCutoff: 12200, drive: 0.14, reverb: 0.08, delay: 0, chorus: 0 },
+      },
+      bass: {
+        role: 'bass', inst: 'acid_bass', gain: 0.65,
+        fx: { filterCutoff: 1350, resonance: 3.8, drive: 0.26, sidechain: 0.62, reverb: 0.04, delay: 0.06 },
+      },
+      harmony: {
+        role: 'harmony', inst: 'juno_pad', gain: 0.45, pan: -0.13,
+        fx: { filterCutoff: 2400, attack: 0.035, release: 0.25, reverb: 0.32, chorus: 0.44, sidechain: 0.58, eqLow: -4 },
+      },
+      sequence: {
+        role: 'arp', inst: 'sparkle_arp', gain: 0.29, pan: 0.13,
+        fx: { filterCutoff: 4300, reverb: 0.2, delay: 0.24, sidechain: 0.29, octave: 1 },
+      },
+    },
+  },
+  {
     id: 'electric-hip-hop',
     name: 'Electric Hip Hop',
     description: 'Swung 909 drums, sub bass, electric keys and a syncopated synth hook',
