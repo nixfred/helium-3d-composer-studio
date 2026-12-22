@@ -5,6 +5,7 @@
   --border: rgba(255, 255, 255, 0.11);
   --cyan: #00f0ff;
   --magenta: #ff2bd6;
+  --action-bg: linear-gradient(135deg, #b61398, #4f46ce);
   --gold: #ffd166;
   --emerald: #34d399;
   --text: #eef2ff;
@@ -605,7 +606,7 @@ body.projection-mode .mic-popover {
 }
 
 .input-bar input::placeholder {
-  color: #64748b;
+  color: var(--muted);
 }
 
 .mic-gear-btn {
@@ -699,7 +700,7 @@ body.projection-mode .mic-popover {
 }
 
 .send-btn {
-  background: linear-gradient(135deg, var(--magenta), #6366f1);
+  background: var(--action-bg);
   border: none;
   color: #ffffff;
   padding: 8px 16px;
@@ -803,36 +804,30 @@ body.projection-mode .mic-popover {
   height: 8px;
   border-radius: 50%;
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
   flex-shrink: 0;
 }
 
 #voice-bar.hearing .voice-state-dot {
   background: #34d399;
-  box-shadow: 0 0 12px #34d399;
   animation: pulse 0.7s infinite ease-in-out;
 }
 
 #voice-bar.transcribing .voice-state-dot,
 #voice-bar.composing .voice-state-dot {
   background: var(--magenta);
-  box-shadow: 0 0 12px var(--magenta);
   animation: pulse 0.8s infinite ease-in-out;
 }
 
 #voice-bar.applied .voice-state-dot {
   background: var(--emerald);
-  box-shadow: 0 0 10px var(--emerald);
 }
 
 #voice-bar.warn .voice-state-dot {
   background: var(--gold);
-  box-shadow: 0 0 10px var(--gold);
 }
 
 #voice-bar.error .voice-state-dot {
   background: #fb7185;
-  box-shadow: 0 0 10px #fb7185;
 }
 
 #voice-activity {
@@ -984,8 +979,21 @@ body.projection-mode .mic-popover {
 }
 
 /* Help & Shortcuts Modal */
-.help-card {
+.setup-card.help-card {
   width: min(610px, 96vw);
+}
+
+@media (min-width: 960px) {
+  .setup-card.help-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    column-gap: 24px;
+    width: min(1050px, 96vw);
+  }
+  .help-card .setup-header,
+  .help-card .setup-actions { grid-column: 1 / -1; }
+  .help-shortcuts { grid-column: 2; grid-row: 2 / span 2; }
+  .help-shortcuts .shortcut-grid { flex: 1; }
 }
 
 .help-section {
@@ -1005,19 +1013,11 @@ body.projection-mode .mic-popover {
 }
 
 .help-examples {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.help-examples span {
-  font-family: var(--mono);
-  font-size: 11px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.4;
   color: #e2e8f0;
-  background: rgba(0, 240, 255, 0.07);
-  border: 1px solid rgba(0, 240, 255, 0.2);
-  border-radius: 999px;
-  padding: 4px 10px;
 }
 
 .shortcut-grid {
@@ -1051,7 +1051,6 @@ body.projection-mode .mic-popover {
   color: var(--cyan);
   font-family: var(--mono);
   min-height: 16px;
-  text-shadow: 0 0 12px rgba(0, 240, 255, 0.65);
 }
 
 .interim-caption:not(:empty) {
@@ -1072,12 +1071,11 @@ body.projection-mode .mic-popover {
   margin-top: 12px;
   padding: 10px 20px;
   border-radius: 999px;
-  background: linear-gradient(135deg, rgba(255, 43, 214, 0.9), rgba(59, 130, 246, 0.9));
+  background: var(--action-bg);
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 0 28px rgba(255, 43, 214, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
@@ -1110,7 +1108,7 @@ body.projection-mode .mic-popover {
   border: 1px solid rgba(0, 240, 255, 0.25);
   border-radius: 18px;
   padding: 22px 24px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7), 0 0 40px rgba(255, 43, 214, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1126,7 +1124,7 @@ body.projection-mode .mic-popover {
 .alpha-badge {
   display: inline-block;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--gold);
@@ -1407,7 +1405,7 @@ input[type='file'].hidden {
 .sec-arrow,
 .sec-hint,
 .pr-hint {
-  font-size: 11px;
+  font-size: 12px;
   font-family: var(--mono);
   color: var(--muted);
 }
@@ -1644,7 +1642,7 @@ input[type='file'].hidden {
   position: fixed;
   top: 72px;
   right: 22px;
-  width: 320px;
+  width: min(368px, calc(100vw - 44px));
   max-height: calc(100vh - 180px);
   overflow-y: auto;
   display: flex;
@@ -1668,7 +1666,7 @@ input[type='file'].hidden {
   align-items: center;
   justify-content: space-between;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   color: var(--cyan);
 }
@@ -1692,7 +1690,7 @@ input[type='file'].hidden {
   align-items: center;
   justify-content: space-between;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text);
 }
 
@@ -1714,11 +1712,16 @@ input[type='file'].hidden {
   accent-color: var(--cyan);
 }
 
-.vis-chips,
-.vis-layer-toggles {
+.vis-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.vis-layer-toggles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 6px;
 }
 
 .vis-palette-grid {
@@ -1737,7 +1740,7 @@ input[type='file'].hidden {
   border: 1px solid var(--border);
   color: var(--text);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   text-align: left;
   transition: border-color 0.15s ease, background 0.15s ease;
@@ -1763,6 +1766,7 @@ input[type='file'].hidden {
 
 .vis-custom-colors {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1774,13 +1778,13 @@ input[type='file'].hidden {
   align-items: center;
   gap: 5px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
 }
 
 .vis-color-pick input[type='color'] {
   width: 26px;
-  height: 22px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -1816,13 +1820,26 @@ input[type='file'].hidden {
   align-items: center;
   gap: 5px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
+  min-height: 24px;
   color: var(--muted);
   cursor: pointer;
 }
 
 .vis-inline-check input {
   accent-color: var(--cyan);
+}
+
+/* Short laptop windows have room for two columns above the transport. */
+@media (min-width: 800px) and (max-height: 910px) {
+  .visuals-panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+    width: 728px;
+  }
+  .vis-header { grid-column: 1 / -1; }
+  .vis-colors { grid-column: 2; grid-row: 2 / span 2; }
 }
 
 /* Floating Interactive Song Tutorial Panel */
@@ -1896,7 +1913,6 @@ input[type='file'].hidden {
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-left: 3px solid var(--tut-a, var(--cyan));
   color: var(--text);
   cursor: pointer;
   display: flex;
@@ -1905,7 +1921,8 @@ input[type='file'].hidden {
   transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
 }
 
-.tut-song-card:hover {
+.tut-song-card:hover,
+.tut-song-card:focus-visible {
   background: rgba(255, 255, 255, 0.08);
   border-color: var(--tut-a, var(--cyan));
   transform: translateY(-1px);
@@ -1923,7 +1940,6 @@ input[type='file'].hidden {
   border-radius: 50%;
   flex-shrink: 0;
   background: linear-gradient(135deg, var(--tut-a), var(--tut-b));
-  box-shadow: 0 0 10px var(--tut-a);
 }
 
 .tut-song-title {
@@ -1935,7 +1951,7 @@ input[type='file'].hidden {
 
 .tut-song-badge {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border);
@@ -1952,7 +1968,7 @@ input[type='file'].hidden {
 
 .tut-song-meta {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--tut-a, var(--cyan));
 }
 
@@ -1984,7 +2000,7 @@ input[type='file'].hidden {
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .tut-progress-bar {
@@ -2016,7 +2032,7 @@ input[type='file'].hidden {
   background: rgba(255, 255, 255, 0.05);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: all 0.14s ease;
 }
@@ -2037,7 +2053,6 @@ input[type='file'].hidden {
   background: rgba(0, 240, 255, 0.22);
   color: #ffffff;
   font-weight: 700;
-  box-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
 }
 
 .tut-step-card {
@@ -2052,7 +2067,7 @@ input[type='file'].hidden {
 
 .tut-step-kicker {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   color: var(--gold);
 }
@@ -2075,7 +2090,7 @@ input[type='file'].hidden {
 
 .tut-prompt-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--cyan);
 }
 
