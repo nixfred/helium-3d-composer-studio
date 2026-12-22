@@ -199,11 +199,17 @@ export function cleanTranscriptOutput(rawText) {
   return cleaned;
 }
 
-export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs = 12000, cpuOnly = false } = {}) {
+export function defaultSttTimeoutMs(backend, cpuOnly) {
+  // Loading and decoding with a larger model can take over 12s on battery.
+  return backend === 'whisper.cpp' && cpuOnly ? 25000 : 12000;
+}
+
+export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs, cpuOnly = false } = {}) {
   const info = sttInfo || (await detectLocalStt());
   if (!info.found) {
     return { ok: false, reason: 'no_local_stt', text: '', backend: 'none', durationMs: 0 };
   }
+  timeoutMs ??= defaultSttTimeoutMs(info.backend, cpuOnly);
 
   const startedAt = Date.now();
   try {

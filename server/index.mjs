@@ -276,7 +276,6 @@ const server = http.createServer(async (req, res) => {
         if (!cachedSttInfo) cachedSttInfo = await detectLocalStt(localCfg.whisperModel);
         if (cachedSttInfo.found) {
           const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo, {
-            timeoutMs: 12000,
             cpuOnly: localCfg.whisperCpuOnly,
           });
           if (localRes.ok) {

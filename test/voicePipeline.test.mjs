@@ -6,7 +6,7 @@ import { StudioSession } from '../server/session.mjs';
 import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
-import { buildVoxtypeArgs, cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
+import { buildVoxtypeArgs, cleanTranscriptOutput, defaultSttTimeoutMs, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
 import { buildMicConstraints, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
@@ -88,6 +88,13 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.ok(bridge.inFlight);
     bridge._handleStdoutLine('{"event":"result","result":{"response":"new"}}');
     assert.equal((await next).response, 'new');
+  });
+
+  it('allows more time only for CPU-only whisper.cpp inference', () => {
+    assert.equal(defaultSttTimeoutMs('whisper.cpp', true), 25000);
+    assert.equal(defaultSttTimeoutMs('whisper.cpp', false), 12000);
+    assert.equal(defaultSttTimeoutMs('voxtype', true), 12000);
+    assert.equal(defaultSttTimeoutMs('faster-whisper', true), 12000);
   });
 
   it('#1: detects local STT availability and falls back gracefully when unavailable', async () => {
