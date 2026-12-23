@@ -255,7 +255,9 @@ function renderVoiceBar() {
   const active = ears.speechActive;
   const hold = Boolean(active && (voiceUi.holdMode || ears.holdMode));
   const thinking = Boolean(voiceUi.composing || state?.agyStatus?.thinking);
-  const busyTranscribing = Boolean(voiceUi.uploading || voiceUi.transcribing);
+  // The audio POST stays open through composition. The transcript arrives
+  // over the socket as soon as recognition finishes.
+  const busyTranscribing = voiceUi.transcribing;
   const hasMessage = Boolean(voiceUi.heard || voiceUi.outcome || liveToolSteps.length);
   const shouldShow = active || voiceUi.pending > 0 || busyTranscribing || thinking || hasMessage;
 
@@ -266,7 +268,7 @@ function renderVoiceBar() {
 
   let stateLabel = 'Mic off';
   let tone = '';
-  if (active && voiceUi.deadMic) {
+  if (active && voiceUi.deadMic && !busyTranscribing && !thinking) {
     stateLabel = 'No mic signal';
     tone = 'warn';
   } else if (hold) {
@@ -277,13 +279,13 @@ function renderVoiceBar() {
     stateLabel = 'Hearing you…';
     tone = 'hearing';
   } else if (busyTranscribing) {
-    stateLabel = voiceUi.pending > 1 ? `Transcribing · ${voiceUi.pending} queued` : 'Transcribing…';
+    stateLabel = 'Transcribing…';
     tone = 'transcribing';
   } else if (thinking) {
     stateLabel = 'Composing…';
     tone = 'composing';
   } else if (active) {
-    stateLabel = voiceUi.pending > 0 ? `Listening · ${voiceUi.pending} queued` : 'Listening';
+    stateLabel = 'Listening';
     tone = voiceUi.outcomeKind;
   } else if (voiceUi.outcomeKind === 'applied') {
     stateLabel = 'Applied';
@@ -298,6 +300,8 @@ function renderVoiceBar() {
     stateLabel = 'Studio';
   }
 
+  const waiting = voiceUi.pending - Number(voiceUi.uploading);
+  if (waiting > 0) stateLabel += ` · ${waiting} queued`;
   if (tone) voiceBar.classList.add(tone);
   if (voiceActivity.textContent !== stateLabel) voiceActivity.textContent = stateLabel;
 
@@ -316,11 +320,13 @@ function renderVoiceBar() {
 
   // Transcript / guidance text
   let heardText = hold ? 'Release Space when finished speaking' : voiceUi.heard;
-  if (!heardText && active) {
+  if (!hold && busyTranscribing) {
+    heardText = voiceUi.lastTranscript ? `Last heard “${voiceUi.lastTranscript}”` : 'Listening for words…';
+  } else if (!heardText && active && !voiceUi.outcome) {
     heardText = voiceUi.deadMic
       ? 'Check your selected microphone or OS input mute.'
       : voiceUi.speaking
-        ? 'Keep speaking, pause ~1.2s — or press Enter to send now'
+        ? 'Pause to send or press Enter now'
         : 'Speak a command (or hold Space for uninterrupted Push-to-Talk)';
   }
   if (voiceHeard.textContent !== heardText) {
@@ -362,7 +368,7 @@ function renderVoiceBar() {
   }
 
   // Quick recovery / control buttons
-  btnVoiceCorrect.hidden = !voiceUi.lastTranscript || hold || (active && voiceUi.speaking);
+  btnVoiceCorrect.hidden = !voiceUi.lastTranscript || busyTranscribing || thinking || hold || (active && voiceUi.speaking);
   btnVoiceUndo.hidden = !(voiceUi.canUndo && state?.history?.canUndo) || busyTranscribing || thinking || hold;
   btnVoiceMicPick.hidden = active || !(voiceUi.showMicPick || voiceUi.deadMic);
 }
@@ -437,7 +443,8 @@ function syncVoiceBarFromStreamEntry(entry) {
   if (entry.status === 'Transcribing') {
     voiceUi.transcribing = true;
     voiceUi.composing = false;
-    voiceUi.heard = '';
+    clearTimeout(replyTimer);
+    interimCaption.textContent = '';
     voiceUi.outcome = '';
     voiceUi.outcomeKind = '';
     voiceUi.canUndo = false;
@@ -487,12 +494,15 @@ function syncVoiceBarFromStreamEntry(entry) {
   } else if (entry.status === 'Failed') {
     voiceUi.transcribing = false;
     voiceUi.composing = false;
+    voiceUi.heard = entry.transcript ? `“${entry.transcript}”` : '';
+    voiceUi.lastTranscript = entry.transcript || '';
     voiceUi.outcome = 'Command failed';
     voiceUi.outcomeKind = 'error';
     voiceUi.canUndo = false;
     scheduleVoiceIdleHide(9000);
   }
   renderVoiceBar();
+  updateStatusPill();
 }
 
 const statusPill = document.getElementById('status-pill');
@@ -734,6 +744,7 @@ function connectWs() {
     }
 
     if (msg.type === 'state') {
+      if (typeof msg.quickVoice === 'boolean') ears.quickVoice = msg.quickVoice;
       // Apply the studio default once, without replacing a browser preference
       // or switching an active mic when the socket reconnects.
       if (!state && !micModeChosen && Object.hasOwn(MIC_MODE_PILL, msg.defaultMicMode)) {
@@ -1114,13 +1125,13 @@ function updateStatusPill() {
     return;
   }
 
-  if (voiceUi.uploading || voiceUi.transcribing) {
+  if (voiceUi.transcribing) {
     statusDot.classList.add('thinking');
     statusText.textContent = '⏳ Transcribing voice command…';
     return;
   }
 
-  if (agy.thinking) {
+  if (agy.thinking || voiceUi.composing) {
     statusDot.classList.add('thinking');
     const stepText =
       liveToolSteps.length > 0
@@ -1158,6 +1169,10 @@ const ears = new StudioEars({
       voiceUi.transcribing = true;
       voiceUi.outcome = '';
       voiceUi.outcomeKind = '';
+    } else {
+      // A failed request or cancelled upload can end without a socket result.
+      voiceUi.transcribing = false;
+      voiceUi.composing = false;
     }
     renderVoiceBar();
     updateStatusPill();
@@ -1182,12 +1197,14 @@ const ears = new StudioEars({
   },
   onLevel: displayVoiceStatus,
   onInterim: (text) => {
-    interimCaption.textContent = text || '';
     if (text && /Too short|queue full|failed/i.test(text)) {
+      interimCaption.textContent = '';
       voiceUi.outcome = text;
       voiceUi.outcomeKind = /failed/i.test(text) ? 'error' : 'warn';
       renderVoiceBar();
       scheduleVoiceIdleHide(6500);
+    } else {
+      interimCaption.textContent = text || '';
     }
   },
   onSpeechStatus: (active, label) => {

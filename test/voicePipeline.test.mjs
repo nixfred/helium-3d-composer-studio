@@ -152,6 +152,30 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(loadLocalConfig('.').sttMode, 'local');
   });
 
+  it('mutes and unmutes a single matching role locally without guessing a track', async () => {
+    const session = new StudioSession();
+    session.loadPreset('afterhours-techno');
+    const bridge = new AgyBridge(session);
+    for (const [words, name, muted] of [
+      ['Mute the drums.', 'drums', true], ['Unmute drums!', 'drums', false],
+      ['Mute the arpeggiator', 'sequence', true], ['Mute the bass line', 'bass', true],
+    ]) {
+      const entry = session.beginMicPrompt();
+      const result = await bridge.sendVoicePrompt(words, { quickVoice: true, micEntry: entry });
+      assert.equal(result.direct, true);
+      assert.equal(session.finishMicPrompt(entry, result).status, 'Applied');
+      assert.equal(session.state.tracks[name].muted, muted);
+    }
+    assert.equal(bridge.proc, null);
+    session.undo();
+    assert.equal(session.state.tracks.bass.muted, false);
+    session.ensureTrack('extra', { role: 'drums', inst: 'drums' });
+    for (const words of ['Mute drums', 'Mute vocals', 'Do not mute bass', 'Mute chords and bass']) {
+      assert.equal(bridge.quickControl(words), null);
+    }
+    assert.equal(session.state.tracks.harmony.muted, false);
+  });
+
   it('applies simple opted-in local commands once, preserving patches and undo', async () => {
     const session = new StudioSession();
     const bridge = new AgyBridge(session);
@@ -173,6 +197,20 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     for (const other of ['Do not add drums', 'Add drums and bass', 'Play?', 'Bye!', 'Add a quieter bass']) {
       assert.equal(bridge.quickControl(other), null);
     }
+  });
+
+  it('accepts a trailing Whisper comma without changing the visible transcript', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session);
+    for (const words of ['add a drum beat,', 'add a bassline,']) {
+      const micEntry = session.beginMicPrompt();
+      const result = await bridge.sendVoicePrompt(words, { quickVoice: true, micEntry });
+      assert.equal(result.direct, true);
+      assert.equal(session.finishMicPrompt(micEntry, result).status, 'Applied');
+      assert.equal(micEntry.transcript, words);
+    }
+    assert.equal(bridge.quickControl('Add a drum beat, then stop'), null);
+    assert.equal(bridge.quickControl('Play?'), null);
   });
 
   it('interprets spoken tempo changes relative to the current beat with undo', async () => {
@@ -305,6 +343,18 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     const chatter = session.beginMicPrompt();
     session.finishMicPrompt(chatter, await bridge.sendVoicePrompt('Nice', { micEntry: chatter }));
     assert.equal(chatter.status, 'No action');
+  });
+
+  it('uses a shorter pause only for brief hands-free commands in quick mode', () => {
+    const voice = Float32Array.from({ length: 1536 }, (_, i) => 0.06 * Math.sin(i / 30));
+    const silent = new Float32Array(1536);
+    for (const [quick, count, end] of [[true, 10, 25], [false, 10, 38], [true, 90, 38]]) {
+      const segments = new SpeechSegments(48000, quick);
+      for (let i = 0; i < count; i++) segments.push(voice);
+      for (let i = 1; i < end; i++) assert.equal(segments.push(silent), null);
+      assert.equal(segments.push(silent).length, count + 8);
+      assert.equal(segments.finish(), null);
+    }
   });
 
   it('separates quiet phrases, keeps the lead-in, and waits through long silence', () => {

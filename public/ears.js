@@ -99,7 +99,8 @@ export function computeFrameStats(buf) {
 // speaker graph and deliver uniform frames even when the visualizer is idle.
 const FRAME_MS = 32;
 const PRE_ROLL_FRAMES = 22; // ~704 ms lead-in so first consonants survive onset detection
-const QUIET_TIMEOUT_MS = 1200; // ~1.2 s natural pause finishes an utterance without mid-sentence chopping
+const QUIET_TIMEOUT_MS = 1200;
+const QUICK_PAUSE_MS = 800;
 const TAIL_KEEP_FRAMES = 8; // ~256 ms trailing room tail; trims excess dead air for faster STT
 const MAX_CLIP_MS = 12000;
 const MAX_MANUAL_MS = 15000;
@@ -227,8 +228,9 @@ export function normalizeSpeechPcm(samples, sampleRate = 16000) {
 // Uses dual-threshold hysteresis so soft syllables stay connected and trims
 // dead-air silence on pause without closing the microphone session.
 export class SpeechSegments {
-  constructor(sampleRate = 48000) {
+  constructor(sampleRate = 48000, quickVoice = false) {
     this.sampleRate = sampleRate;
+    this.quickVoice = quickVoice;
     this.noise = 0.0006;
     this.hpfState = { x: 0, y: 0 };
     this.lastRms = 0;
@@ -285,7 +287,9 @@ export class SpeechSegments {
     }
 
     this.quiet = voiced ? 0 : this.quiet + 1;
-    if (this.quiet * FRAME_MS >= QUIET_TIMEOUT_MS) {
+    // Leave room for mid-sentence pauses in longer instructions.
+    const pauseMs = this.quickVoice && this.speechMs <= 2400 ? QUICK_PAUSE_MS : QUIET_TIMEOUT_MS;
+    if (this.quiet * FRAME_MS >= pauseMs) {
       return this.finish(true);
     }
     if (this.frames.length * FRAME_MS >= MAX_CLIP_MS) {
@@ -372,6 +376,7 @@ export class StudioEars {
     this.getBpm = getBpm || (() => 122);
 
     this.speechActive = false;
+    this.quickVoice = false;
     this.holdMode = false;
     this.activeDeviceLabel = '';
     this.activeDeviceId = '';
@@ -510,7 +515,7 @@ export class StudioEars {
       }
       const ctx = new AudioContext();
       session.ctx = ctx;
-      session.segments = new SpeechSegments(ctx.sampleRate);
+      session.segments = new SpeechSegments(ctx.sampleRate, this.quickVoice);
       await ctx.resume();
       if (this.listener !== session) return;
       await ctx.audioWorklet.addModule(import.meta.url);

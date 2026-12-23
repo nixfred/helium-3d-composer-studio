@@ -81,6 +81,8 @@ Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads
 
 For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. “Slow the beat down a little bit” reduces the tempo by 4 BPM. “Speed it up” raises it by 8 BPM. You can also specify an exact tempo, such as “set the tempo to 124 BPM”. Compound requests and edits during a pending composer turn follow the normal queue.
 
+With `quickVoice` enabled, hands-free listening sends short commands after 0.8 seconds of silence. Longer phrases keep the usual 1.2 second pause. Hold Space for instructions with longer pauses, or press Enter to send immediately.
+
 ### Use your own Ollama server instead of `agy`
 
 No Google account is needed for this.
