@@ -7,7 +7,7 @@ import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { buildVoxtypeArgs, cleanTranscriptOutput, defaultSttTimeoutMs, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { buildMicConstraints, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
+import { buildMicConstraints, canUseLocalVoice, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
@@ -456,6 +456,16 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     const zeros = new Float32Array(1600);
     normalizeSpeechPcm(zeros, 16000);
     assert.equal(zeros.reduce((a, b) => a + Math.abs(b), 0), 0);
+  });
+
+  it('keeps local voice available offline only with quick controls and a usable recognizer', () => {
+    const info = { ready: false, quickVoice: true, sttFound: true, sttMode: 'local' };
+    assert.equal(canUseLocalVoice(info), true);
+    assert.equal(canUseLocalVoice({ ...info, sttMode: 'auto' }), true);
+    assert.equal(canUseLocalVoice({ ...info, sttMode: 'native' }), false);
+    assert.equal(canUseLocalVoice({ ...info, sttFound: false }), false);
+    assert.equal(canUseLocalVoice({ ...info, quickVoice: false }), false);
+    assert.equal(canUseLocalVoice(null), false);
   });
 
   it('bypasses WebRTC echo cancellation in direct headphones mode and supports speaker/filter modes', () => {

@@ -106,6 +106,12 @@ const MAX_CLIP_MS = 12000;
 const MAX_MANUAL_MS = 15000;
 const HPF_CUTOFF_HZ = 85;
 
+// Short commands can use the local recognizer and controls without a composer.
+export function canUseLocalVoice(info) {
+  return info?.quickVoice === true && info.sttFound === true &&
+    (info.sttMode === 'local' || info.sttMode === 'auto');
+}
+
 export function buildMicConstraints(mode = 'direct', deviceId = '') {
   // 'direct' bypasses Chromium's WebRTC AEC3/APM completely so headphones +
   // separate mics never suffer mid-sentence double-talk/echo-suppression dropouts.

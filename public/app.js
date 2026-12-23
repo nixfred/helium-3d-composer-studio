@@ -2,7 +2,7 @@
 import { initPerformance } from './performance.js';
 import { StudioAudioEngine } from './audioEngine.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
-import { StudioEars } from './ears.js';
+import { StudioEars, canUseLocalVoice } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
 import { StudioTutorials } from './tutorials.js';
 import {
@@ -1144,6 +1144,8 @@ function updateStatusPill() {
       ? (voiceUi.speaking ? ' · 🟢 Hearing you' : ' · 🎙 Listening')
       : '';
     statusText.textContent = `Helium · ${agy.ollamaModel || agy.model || 'gemini-helium-low'} ready${micLabel}`;
+  } else if (agy.lastError && canUseLocalVoice(setupInfo)) {
+    statusText.textContent = 'Local voice ready · Composer offline · Reconnect in Setup';
   } else if (performanceStudio.enabled) {
     statusText.textContent = 'Perform · Quick controls ready · Connect agy for open-ended prompts';
   } else if (agy.lastError) {
@@ -2030,6 +2032,7 @@ function renderSetupStatus(info) {
   }
 
   btnSetup.classList.toggle('active', !info.ready);
+  if (ws?.readyState === WebSocket.OPEN) updateStatusPill();
 }
 
 async function refreshSetupStatus({ autoOpenIfNeeded = false } = {}) {
@@ -2037,8 +2040,8 @@ async function refreshSetupStatus({ autoOpenIfNeeded = false } = {}) {
     const info = await fetch('/api/setup/status').then((r) => r.json());
     renderSetupStatus(info);
 
-    // Auto-open setup screen ONLY if agy isn't ready and isn't mid-startup
-    if (autoOpenIfNeeded && !setupDismissed && !info.ready && !info.agyStarting) {
+    // A late setup check must not cover a working local voice session.
+    if (autoOpenIfNeeded && !setupDismissed && !info.ready && !info.agyStarting && !canUseLocalVoice(info)) {
       setupModal.classList.remove('hidden');
     }
     return info;
