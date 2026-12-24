@@ -764,10 +764,16 @@ export class StudioSession extends EventEmitter {
     const tracks = Object.values(this.state.tracks).filter(t => Object.hasOwn(profiles, t.role));
     if (!tracks.length) return { ok: false, error: 'Add a track first.' };
     this.pushHistory('Clean mix');
+    const layers = tracks.filter(track => track.role === 'harmony');
     for (const tr of tracks) {
       const [trim, gain, pan, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain] = profiles[tr.role];
       Object.assign(tr, { gain, pan });
-      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive: 0.01, chorus: 0 };
+      if (tr.role === 'harmony' && layers.length > 1) {
+        tr.pan = 0.68 * layers.indexOf(tr) / (layers.length - 1) - 0.34;
+        tr.gain /= Math.sqrt(layers.length);
+      }
+      const drive = tr.role === 'bass' ? 0.16 : 0.01;
+      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive, chorus: 0 };
     }
     this.logStreamEvent({ event: 'tool.call', intent: { action: 'compose.clean_mix' } });
     this.emitState();

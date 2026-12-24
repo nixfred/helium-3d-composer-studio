@@ -8,13 +8,25 @@ function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-function makeSoftClipCurve(amount = 0.25) {
-  const n = 512;
-  const curve = new Float32Array(n);
-  const k = Math.max(0.01, amount * 22);
-  for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    curve[i] = ((1 + k) * x) / (1 + k * Math.abs(x));
+// An odd-length transfer curve maps digital silence to exactly zero.
+export function makeSoftClipCurve(amount = 0.25) {
+  const curve = new Float32Array(2049);
+  const k = 1 + Math.max(0, Math.min(1, amount)) * 3;
+  for (let i = 0; i < curve.length; i++) {
+    const x = (i * 2) / (curve.length - 1) - 1;
+    curve[i] = amount > 0 ? Math.tanh(k * x) / Math.tanh(k) : x;
+  }
+  return curve;
+}
+
+// A compressor can pass a fast transient. Leave the center linear and
+// round only the top of the waveform before the speech ducking stage.
+export function masterCurve() {
+  const curve = new Float32Array(4097);
+  for (let i = 0; i < curve.length; i++) {
+    const x = 4 * ((i * 2) / (curve.length - 1) - 1);
+    const excess = Math.abs(x) - 0.72;
+    curve[i] = excess <= 0 ? x : Math.sign(x) * (0.72 + 0.22 * Math.tanh(excess / 0.22));
   }
   return curve;
 }
@@ -166,13 +178,17 @@ export class StudioAudioEngine {
   }
 
   _setupMasterGraph(ctx) {
-    // Master glue compressor -> soft ceiling limiter -> masterGain -> analyser -> destination
+    // Keep subsonic energy out of the dynamics detector.
+    this.mixInput = ctx.createBiquadFilter();
+    this.mixInput.type = 'highpass';
+    this.mixInput.frequency.value = 24;
+    this.mixInput.Q.value = -3;
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -14;
-    this.compressor.knee.value = 18;
-    this.compressor.ratio.value = 4.5;
-    this.compressor.attack.value = 0.006;
-    this.compressor.release.value = 0.14;
+    this.compressor.threshold.value = -16;
+    this.compressor.knee.value = 12;
+    this.compressor.ratio.value = 2.4;
+    this.compressor.attack.value = 0.018;
+    this.compressor.release.value = 0.16;
 
     this.limiter = ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -1.5;
@@ -191,8 +207,15 @@ export class StudioAudioEngine {
     this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
     this.timeData = new Uint8Array(this.analyser.frequencyBinCount);
 
+    const headroom = ctx.createGain();
+    headroom.gain.value = 0.25;
+    const ceiling = ctx.createWaveShaper();
+    ceiling.curve = masterCurve();
+    this.mixInput.connect(this.compressor);
     this.compressor.connect(this.limiter);
-    this.limiter.connect(this.masterGain);
+    this.limiter.connect(headroom);
+    headroom.connect(ceiling);
+    ceiling.connect(this.masterGain);
     this.masterGain.connect(this.analyser);
     this.analyser.connect(ctx.destination);
 
@@ -209,7 +232,7 @@ export class StudioAudioEngine {
     this.reverbSend.connect(reverbHp);
     reverbHp.connect(convolver);
     convolver.connect(reverbReturn);
-    reverbReturn.connect(this.compressor);
+    reverbReturn.connect(this.mixInput);
 
     // Tempo-synced dotted-8th stereo-ish delay send
     this.delaySend = ctx.createGain();
@@ -224,12 +247,16 @@ export class StudioAudioEngine {
     const delayReturn = ctx.createGain();
     delayReturn.gain.value = 0.35;
 
-    this.delaySend.connect(this.delayNode);
+    const delayHp = ctx.createBiquadFilter();
+    delayHp.type = 'highpass';
+    delayHp.frequency.value = 160;
+    this.delaySend.connect(delayHp);
+    delayHp.connect(this.delayNode);
     this.delayNode.connect(delayFilter);
     delayFilter.connect(delayFeedback);
     delayFeedback.connect(this.delayNode);
     delayFilter.connect(delayReturn);
-    delayReturn.connect(this.compressor);
+    delayReturn.connect(this.mixInput);
 
     this.noiseBuffer = this._createNoiseBuffer(ctx);
   }
@@ -524,7 +551,11 @@ export class StudioAudioEngine {
       const invert = ctx.createGain();
       invert.gain.value = -1;
       const stereo = ctx.createChannelMerger(2);
-      chorusDelay.connect(width);
+      const sideHighpass = ctx.createBiquadFilter();
+      sideHighpass.type = 'highpass';
+      sideHighpass.frequency.value = 180;
+      chorusDelay.connect(sideHighpass);
+      sideHighpass.connect(width);
       width.connect(stereo, 0, 0);
       width.connect(invert);
       invert.connect(stereo, 0, 1);
@@ -565,9 +596,9 @@ export class StudioAudioEngine {
       sidechainGain.connect(gainNode);
       if (panner) {
         gainNode.connect(panner);
-        panner.connect(this.compressor);
+        panner.connect(this.mixInput);
       } else {
-        gainNode.connect(this.compressor);
+        gainNode.connect(this.mixInput);
       }
 
       gainNode.connect(revSend);
@@ -608,7 +639,8 @@ export class StudioAudioEngine {
 
     bus.role = track.role || bus.role;
     bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1, fx.trim ?? 1)), now, 0.015);
-    bus.width.gain.setTargetAtTime(Math.max(0, Math.min(0.6, fx.width ?? 0)), now, 0.02);
+    const width = fx.width ?? (bus.role === 'harmony' ? 0.25 : bus.role === 'arp' ? 0.16 : 0);
+    bus.width.gain.setTargetAtTime(Math.max(0, Math.min(0.6, width)), now, 0.02);
     bus.gainNode.gain.setTargetAtTime(targetGain, now, 0.015);
     if (bus.panner) {
       bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, track.pan ?? 0)), now, 0.02);
@@ -620,8 +652,8 @@ export class StudioAudioEngine {
     bus.revSend.gain.setTargetAtTime(Math.max(0, Math.min(1, (fx.reverb ?? 0.2) * 0.75)), now, 0.02);
     bus.delSend.gain.setTargetAtTime(Math.max(0, Math.min(1, (fx.delay ?? 0.1) * 0.6)), now, 0.02);
 
-    const drive = Math.max(0, Math.min(1, Number(fx.drive) || 0.06));
-    if (Math.abs(drive - bus.lastDrive) > 0.03) {
+    const drive = Math.max(0, Math.min(1, fx.drive ?? 0.06));
+    if (drive !== bus.lastDrive) {
       bus.shaper.curve = makeSoftClipCurve(drive);
       bus.lastDrive = drive;
     }
@@ -1070,22 +1102,35 @@ export class StudioAudioEngine {
       const osc1 = this.ctx.createOscillator();
       const osc2 = this.ctx.createOscillator();
       osc1.type = 'sawtooth';
-      osc2.type = inst === 'acid_bass' ? 'square' : 'sine';
+      osc2.type = inst === 'acid_bass' ? 'square' : 'triangle';
       osc1.frequency.setValueAtTime(freq, time);
-      osc2.frequency.setValueAtTime(inst === 'disco_bass' ? freq * 0.5 : freq, time);
+      osc2.frequency.setValueAtTime(freq, time);
+      osc2.detune.setValueAtTime(-Math.min(12, Math.abs(fx.detune ?? 5)), time);
+
+      // Keep the sub centered and independent of the resonant filter sweep.
+      // Low notes already sit in the sub register. Don't halve them again.
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(freq >= 72 ? freq / 2 : freq, time);
+      const subLevel = this.ctx.createGain();
+      subLevel.gain.value = 0.37 * vel;
+      sub.connect(subLevel);
+      subLevel.connect(out);
+      addOsc(sub);
 
       const g1 = this.ctx.createGain();
       const g2 = this.ctx.createGain();
-      g1.gain.value = 0.55 * vel;
-      g2.gain.value = 0.52 * vel;
+      g1.gain.value = 0.34 * vel;
+      g2.gain.value = 0.22 * vel;
       osc1.connect(g1);
       osc2.connect(g2);
       g1.connect(filter);
       g2.connect(filter);
 
       const cutoff = fx.filterCutoff || 1400;
-      filter.Q.setValueAtTime(inst === 'acid_bass' ? 9.5 : 4.2, time);
-      filter.frequency.setValueAtTime(cutoff * 2.4, time);
+      const resonance = (fx.resonance ?? 4.2) + (inst === 'acid_bass' ? 3 : 0);
+      filter.Q.setValueAtTime(Math.max(0, Math.min(12, resonance)), time);
+      filter.frequency.setValueAtTime(Math.min(16000, cutoff * (1.3 + vel)), time);
       filter.frequency.exponentialRampToValueAtTime(Math.max(180, cutoff * 0.55), time + Math.min(0.22, durSec));
 
       out.gain.linearRampToValueAtTime(0.95, time + 0.008);
