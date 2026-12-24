@@ -724,6 +724,13 @@ body.projection-mode .mic-popover {
   transition: all 0.15s ease;
 }
 
+#hum-timing {
+  appearance: auto;
+  padding: 6px 7px;
+  color: var(--cyan);
+  border-color: rgba(0, 240, 255, 0.42);
+}
+
 #btn-mic:not(.live) {
   color: var(--cyan);
   border-color: rgba(0, 240, 255, 0.58);

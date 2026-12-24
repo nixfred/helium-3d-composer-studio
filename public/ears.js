@@ -408,6 +408,97 @@ async function encodeCommand(frames, rate) {
   return new Blob([encodeAudioBufferToWav(rendered)], { type: 'audio/wav' });
 }
 
+// Estimate the length of a hummed beat in song beats. Compare several spans
+// around the current attack so a late note followed by an early one does not
+// look like a tempo change. The bounded window can follow gradual drift.
+function humPulse(notes, index) {
+  // Keep a full window at the ends too, where a single early attack
+  // otherwise has disproportionate influence on the estimated beat.
+  const first = Math.max(0, Math.min(index - 3, notes.length - 8));
+  const last = Math.min(notes.length - 1, first + 7);
+  // A steady pulse with a few rushed or late attacks is much more likely
+  // than a change of subdivision on every beat.
+  const gaps = notes.slice(first + 1, last + 1).map((n, i) => n.startBeat - notes[first + i].startBeat);
+  if (gaps.length >= 2) {
+    const average = (notes[last].startBeat - notes[first].startBeat) / gaps.length;
+    const uniform = gaps.every(gap => Math.abs(gap - average) <= 0.1);
+    if (uniform || gaps.every(gap => gap >= 0.75 && gap <= 1.3)) {
+      // Prefer a rushed beat over a dotted eighth when both are plausible.
+      const pulses = average >= 0.82 ? [1] : [0.25, 1 / 3, 0.5, 0.75];
+      const grid = pulses.reduce((a, b) => Math.abs(average - a) < Math.abs(average - b) ? a : b);
+      const rate = average / grid;
+      if (rate >= 0.8 && rate <= 1.3) return { period: Math.min(1.2, rate), grid, regular: true };
+    }
+  }
+  const spans = [];
+  for (let i = first; i < last; i++) {
+    for (let j = i + 1; j <= Math.min(i + 3, last); j++) {
+      const span = notes[j].startBeat - notes[i].startBeat;
+      if (span > 0 && span <= 4) spans.push(span);
+    }
+  }
+
+  // Compare beat lengths within 20% of the project tempo. Triplets and
+  // sixteenths need a better fit, especially without any quick attacks.
+  // A single interval gives too little evidence to infer a tempo change.
+  let best = { period: 1, grid: 0.5, cost: Infinity };
+  const range = spans.length >= 3 ? 20 : 0;
+  const finePenalty = gaps.some(gap => gap < 0.36) ? 0.003 : 0.013;
+  for (const [grid, penalty] of [[0.5, 0], [1 / 3, finePenalty], [0.25, finePenalty]]) {
+    for (let offset = -range; offset <= range; offset++) {
+      const period = 1 + offset / 100;
+      let error = 0;
+      for (const span of spans) {
+        const steps = Math.max(1, Math.round(span / (period * grid)));
+        error += Math.min(0.07, (span - steps * period * grid) ** 2);
+      }
+      const cost = error / Math.max(1, spans.length) + penalty + 0.16 * (period - 1) ** 2;
+      if (cost < best.cost) best = { period, grid, cost };
+    }
+  }
+  return best;
+}
+
+// Work on continuous beat positions, before wrapping at the loop boundary.
+// Only timing is edited. The original take stays available for comparison.
+export function alignHumTiming(notes, { playing = false } = {}) {
+  if (!notes.length) return [];
+  const roundBeat = beat => Math.round(beat * 1000) / 1000;
+  const first = notes[0].startBeat;
+  const pickup = Math.round(first * 4) / 4;
+  const anchor = Math.abs(first - pickup) < 0.04 ? pickup : Math.round(first * 2) / 2;
+  let start = playing ? anchor : 0;
+  // Keep a rhythm already on sixteenths, even with a late first attack.
+  const onGrid = notes.every(n => {
+    const offset = n.startBeat - first;
+    return Math.abs(offset - Math.round(offset * 4) / 4) <= 0.01;
+  });
+  let residual = 0;
+  return notes.map((note, i) => {
+    const { period, grid, regular } = onGrid ? { period: 1, grid: 0.25 } : humPulse(notes, i);
+    const aligned = { ...note, startBeat: roundBeat(start) };
+    let duration = note.durationBeats / period;
+    const next = notes[i + 1];
+    if (next) {
+      const gap = next.startBeat - note.startBeat;
+      // Let a short run keep distinct attacks even inside a slower phrase.
+      const interval = gap > 4 ? gap : gap / period;
+      const step = interval < grid * 0.6 ? 0.125 : grid;
+      const target = interval + residual;
+      const advance = regular ? grid : Math.max(0.125, Math.round(target / step) * step);
+      const nextStart = start + advance;
+      // Carry part of the error forward so independent rounding cannot
+      // accumulate, but let an isolated bad attack settle quickly.
+      residual = Math.max(-0.1, Math.min(0.1, (target - advance) * 0.6));
+      const available = roundBeat(nextStart) - aligned.startBeat;
+      duration = available * Math.min(1, note.durationBeats / Math.max(0.001, gap));
+      start = nextStart;
+    }
+    aligned.durationBeats = Math.max(0.125, roundBeat(duration));
+    return aligned;
+  });
+}
+
 export class StudioEars {
   constructor({
     onVoiceAudio,
@@ -425,7 +516,7 @@ export class StudioEars {
     getMicFilter = () => false,
     getMicDeviceId = () => '',
     getBpm,
-    getTransportBeat = () => 0,
+    getTransportBeat = () => null,
   }) {
     this.getMicFilter = getMicFilter;
     this.getMicMode = getMicMode || (() => (this.getMicFilter() ? 'filtered' : 'direct'));
@@ -824,7 +915,10 @@ export class StudioEars {
 
       this.humActive = true;
       this.humStartTime = performance.now();
-      this.humStartBeat = this.getTransportBeat();
+      // Beat zero while playing is distinct from recording in silence.
+      const transportBeat = this.getTransportBeat();
+      this.humPlaying = Number.isFinite(transportBeat);
+      this.humStartBeat = this.humPlaying ? transportBeat : 0;
       this.humBpm = this.getBpm();
       const buf = new Float32Array(this.micAnalyser.fftSize);
 
@@ -919,7 +1013,7 @@ export class StudioEars {
     const notes = this.capturedNotes.slice();
     this.capturedNotes = [];
     if (commit && notes.length > 0) {
-      this.onHumFinished(notes);
+      this.onHumFinished(notes, { playing: this.humPlaying });
     }
   }
 
