@@ -7,8 +7,94 @@ import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { buildVoxtypeArgs, cleanTranscriptOutput, defaultSttTimeoutMs, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { buildMicConstraints, canUseLocalVoice, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
+import { alignHumTiming, buildMicConstraints, canUseLocalVoice, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
+
+describe('Hum timing', () => {
+  const attacks = times => times.map(startBeat => ({ startBeat, durationBeats: 0.375 }));
+  const starts = notes => notes.map(note => note.startBeat);
+
+  it('trims the wait for the first pitch only when stopped', () => {
+    assert.deepEqual(alignHumTiming([]), []);
+    const late = attacks([3.14]);
+    assert.deepEqual(alignHumTiming(late), attacks([0]));
+    assert.deepEqual(alignHumTiming(late, { playing: true }), attacks([3]));
+    assert.deepEqual(alignHumTiming(attacks([2.91]), { playing: true }), attacks([3]));
+    assert.deepEqual(alignHumTiming(attacks([3.53]), { playing: true }), attacks([3.5]));
+  });
+
+  it('corrects rushing, dragging and changing speed over a phrase', () => {
+    for (const times of [
+      [0.86, 1.73, 2.52, 3.4, 4.27, 5.15],
+      [1.17, 2.39, 3.52, 4.68, 5.88, 7.07],
+      [1.19, 2.35, 3.42, 4.46, 5.43, 6.35, 7.19, 8],
+      [0.98, 1.85, 3.13, 3.9],
+    ]) {
+      const notes = attacks([0, ...times]);
+      assert.deepEqual(starts(alignHumTiming(notes)), notes.map((_, i) => i));
+    }
+  });
+
+  it('fits mixed lengths while preserving breaths, dynamics and the untouched take', () => {
+    const notes = attacks([2.47, 3.01, 4.13, 4.69, 5.84, 8.07])
+      .map((note, i) => ({ ...note, velocity: 0.4 + i / 10, midi: 60 }));
+    const before = structuredClone(notes);
+    const result = alignHumTiming(notes, { playing: true });
+    assert.deepEqual(starts(result), [2.5, 3, 4, 4.5, 5.5, 7.5]);
+    assert.ok(result[4].durationBeats < 0.5);
+    const performance = events => events.map(({ midi, velocity }) => [midi, velocity]);
+    assert.deepEqual(performance(result), performance(before));
+    assert.deepEqual(notes, before);
+  });
+
+  it('keeps clean pickups, syncopation, quick subdivisions and triplets', () => {
+    const clean = attacks([1.25, 2, 2.75, 3.5, 4.25]);
+    assert.deepEqual(alignHumTiming(clean, { playing: true }), clean);
+    assert.deepEqual(starts(alignHumTiming(attacks([4.06, 4.31, 4.58, 4.85, 5.12]))), [0, 0.25, 0.5, 0.75, 1]);
+    assert.deepEqual(starts(alignHumTiming(attacks([0, 0.333, 0.666, 1, 1.333, 1.667, 2]))),
+      [0, 0.333, 0.667, 1, 1.333, 1.667, 2]);
+  });
+
+  it('keeps a repeated subdivision when the singer drifts a little fast or slow', () => {
+    for (const step of [0.25, 1 / 3, 0.5, 0.75, 1]) {
+      for (const pace of [0.92, 1.08]) {
+        const offsets = [0, 0.038, -0.045, 0.045, -0.009, 0.017, -0.01, 0.015];
+        const times = offsets.map((error, i) => step * i * pace + error);
+        const result = alignHumTiming(attacks(times));
+        assert.deepEqual(starts(result), times.map((_, i) => Number((i * step).toFixed(3))));
+      }
+    }
+  });
+
+  it('never merges fast attacks or sustains a note past the next attack', () => {
+    const notes = attacks([0, 0.12, 0.26, 0.51, 0.97]);
+    const result = alignHumTiming(notes);
+    assert.equal(result.length, notes.length);
+    for (const [i, note] of result.entries()) {
+      assert.ok(note.durationBeats >= 0.125);
+      if (i) assert.ok(result[i - 1].startBeat + result[i - 1].durationBeats <= note.startBeat + 1e-9);
+    }
+  });
+
+  it('fits at the capture BPM before the session wraps an early entrance across the loop', () => {
+    for (const bpm of [60, 110, 180]) {
+      const session = new StudioSession();
+      session.sessionControl({ bpm });
+      const ears = new StudioEars({ getBpm: () => bpm });
+      ears.humStartBeat = session.state.bars * 4 - 0.11;
+      ears.currentMidi = 60;
+      ears.humLevel = 0.08;
+      for (const beat of [0, 0.88, 1.8, 2.7]) {
+        ears.currentNoteStart = beat * 60000 / bpm;
+        ears._commitCurrentNote(ears.currentNoteStart + 200);
+      }
+      const corrected = alignHumTiming(ears.capturedNotes, { playing: true });
+      const take = session.transcribeVocalMelody({ notes: corrected, preserveTiming: true, snapToKey: false });
+      assert.deepEqual(starts(take.notes), [0, 1, 2, 3]);
+      assert.equal(session.state.bpm, bpm);
+    }
+  });
+});
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
   const missingBin = fileURLToPath(new URL('./missing-agy-executable', import.meta.url));

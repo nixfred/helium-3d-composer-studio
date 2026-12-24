@@ -338,9 +338,13 @@
               <button type="button" id="btn-mic-settings" class="mic-gear-btn" aria-controls="mic-popover" aria-expanded="false" title="Choose microphone input & voice processing">
                 ▾
               </button>
-              <button type="button" id="btn-hum" class="mic-btn" title="Hum a melody to turn it into synth notes (H)" aria-keyshortcuts="H">
+              <button type="button" id="btn-hum" class="mic-btn" title="Hum a lead (H). Finish to fit it to the song tempo." aria-keyshortcuts="H">
                 🎵 Hum
               </button>
+              <select id="hum-timing" class="pill-select" hidden aria-label="Timing of the last hum" title="Compare the last hum with your original timing">
+                <option value="aligned">On beat</option>
+                <option value="original">As sung</option>
+              </select>
               <button type="button" id="btn-vocal" class="mic-btn" title="Count four beats, then record a synced vocal loop (V)" aria-keyshortcuts="V">
                 Record loop
               </button>

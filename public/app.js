@@ -3,7 +3,7 @@ import { initPerformance } from './performance.js';
 import { StudioAudioEngine } from './audioEngine.js';
 import { recordingBank } from './sampleBank.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
-import { StudioEars, canUseLocalVoice, isNonverbalTranscript } from './ears.js';
+import { StudioEars, alignHumTiming, canUseLocalVoice, isNonverbalTranscript } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
 import { StudioTutorials } from './tutorials.js';
 import {
@@ -85,6 +85,7 @@ try {
 } catch { /* Storage is optional in private browsing. */ }
 
 const btnHum = document.getElementById('btn-hum');
+const humTiming = document.getElementById('hum-timing');
 const btnVocal = document.getElementById('btn-vocal');
 const modelSelect = document.getElementById('model-select');
 const midiSelect = document.getElementById('midi-select');
@@ -596,6 +597,8 @@ function quietStudio() {
   cancelVocalCountIn();
   ears.stopSpeech(false);
   ears.stopHum(false);
+  lastHum = null;
+  humTiming.hidden = true;
   ears.stopVocalCapture(false);
   audio.silence();
   audioUnlocked = false;
@@ -907,6 +910,7 @@ function connectWs() {
       }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
+      syncHumTiming();
       if (resetting && !state.playing && !Object.keys(state.tracks).length) {
         resetting = false;
         if (legacyPart) {
@@ -963,6 +967,8 @@ function connectWs() {
   ws.onclose = () => {
     resetting = false;
     legacyPart = null;
+    lastHum = null;
+    humTiming.hidden = true;
     cancelVocalCountIn();
     ears.stopSpeech(false);
     tempoEditing = false;
@@ -1416,12 +1422,54 @@ function updateStatusPill() {
 
 // Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
 let preserveHumTiming = false;
+let lastHum = null;
+
+// The comparison belongs to this take in this tab. Only offer it while
+// the server still has that performance, including after an undo or redo.
+function currentHumTiming() {
+  const notes = state?.tracks.topLine?.notes;
+  if (!lastHum || lastHum.section !== state.activeSection || lastHum.bars !== state.bars ||
+      notes?.length !== lastHum.aligned.length) return null;
+  return ['aligned', 'original'].find(mode => notes.every((note, i) => {
+    const captured = lastHum[mode][i];
+    return note.midi === captured.midi && note.startBeat === captured.startBeat &&
+      note.durationBeats === captured.durationBeats && note.velocity === captured.velocity;
+  }));
+}
+
+function syncHumTiming() {
+  const mode = currentHumTiming();
+  humTiming.hidden = !mode;
+  if (mode) {
+    lastHum.confirmed = true;
+    humTiming.value = mode;
+  } else if (lastHum?.confirmed) {
+    // A manual edit, replacement or cleared project retires the comparison.
+    lastHum = null;
+  }
+}
+
+humTiming.addEventListener('change', () => {
+  const mode = currentHumTiming();
+  if (!mode || mode === humTiming.value || ws?.readyState !== WebSocket.OPEN) return;
+  const take = lastHum[humTiming.value];
+  const notes = state.tracks.topLine.notes.map((note, i) => ({
+    ...note, startBeat: take[i].startBeat, durationBeats: take[i].durationBeats,
+  }));
+  sendWs({ type: 'direct_tool', tool: 'compose_edit_notes', args: { track: 'topLine', notes } });
+  humTiming.blur();
+});
+
 const ears = new StudioEars({
   onSpeaking: (speaking) => audio.setSpeechDucking(speaking),
   getMicMode: () => micFilter.value || 'direct',
   getMicDeviceId: () => micDeviceSelect.value || micDeviceSelect.dataset.savedDevice || '',
   getBpm: () => state?.bpm || 122,
-  getTransportBeat: () => audio.state?.playing ? audio.transportBeat() : 0,
+  getTransportBeat: () => {
+    if (!audio.state?.playing) return null;
+    const backing = Object.values(audio.state.tracks).some(t => !t.muted && (t.notes?.length || t.role === 'vocals'));
+    return backing ? audio.transportBeat() : null;
+  },
   onUploadState: ({ active, queued }) => {
     voiceUi.uploading = Boolean(active);
     voiceUi.pending = Number(queued) || 0;
@@ -1511,15 +1559,26 @@ const ears = new StudioEars({
     interimCaption.textContent = `🎵 ${noteObj.note} (${noteObj.hz} Hz · ${noteObj.beat})`;
     sendWs({ type: 'pitch_preview', ...noteObj });
   },
-  onHumFinished: (notes) => {
-    if (!notes.length || !state || ws?.readyState !== WebSocket.OPEN) return;
+  onHumFinished: (captured, transport) => {
+    if (!captured.length || !state || ws?.readyState !== WebSocket.OPEN) return;
     const previous = state.tracks.topLine;
     if (previous?.notes?.length) {
       sendWs({ type: 'direct_tool', tool: 'session_save_take', args: { description: 'Before new hummed lead' } });
     }
     const instrument = previous?.inst || 'grand_piano';
-    // These are the pitches the mic just captured. Send them directly,
-    // without a second interpretation or snapping a sung accidental to key.
+    // Fit before wrapping. Send only the fields used by the piano roll,
+    // without stale duration labels from the live mic preview.
+    const loop = state.bars * 4;
+    const toEvent = ({ midi, startBeat, durationBeats, velocity }) => ({
+      midi, startBeat: Number((startBeat % loop).toFixed(3)), durationBeats,
+      velocity: Number(velocity.toFixed(2)),
+    });
+    const notes = alignHumTiming(captured, transport).map(toEvent);
+    const original = captured.map(toEvent);
+    const changed = notes.some((n, i) => n.startBeat !== original[i].startBeat ||
+      n.durationBeats !== original[i].durationBeats);
+    lastHum = changed ? { aligned: notes, original, bars: state.bars, section: state.activeSection } : null;
+    humTiming.hidden = true;
     sendWs({
       type: 'direct_tool', tool: 'transcribe_vocal_melody',
       args: { notes, track: 'topLine', instrument, snapToKey: false, preserveTiming: true },
@@ -1527,11 +1586,9 @@ const ears = new StudioEars({
     if (!preserveHumTiming && notes.some(n => !Number.isInteger(n.startBeat * 4) || !Number.isInteger(n.durationBeats * 4))) {
       // Earlier servers snap transcription to sixteenths. Their piano roll
       // already accepts exact beat positions, including on a running session.
-      const loop = (state.bars || 4) * 4;
-      const performed = notes.map(n => ({ ...n, startBeat: n.startBeat % loop }));
-      sendWs({ type: 'direct_tool', tool: 'compose_edit_notes', args: { track: 'topLine', notes: performed } });
+      sendWs({ type: 'direct_tool', tool: 'compose_edit_notes', args: { track: 'topLine', notes } });
     }
-    const caption = `Hummed lead · ${notes.length} notes · ${instrument.replaceAll('_', ' ')}`;
+    const caption = `Hummed lead · ${notes.length} ${notes.length === 1 ? 'note' : 'notes'} · ${instrument.replaceAll('_', ' ')} · ${state.bpm} BPM`;
     interimCaption.textContent = caption;
     setTimeout(() => {
       if (interimCaption.textContent === caption) interimCaption.textContent = '';
@@ -1573,6 +1630,7 @@ function syncMicControls() {
   const listening = Boolean(ears.listener);
   btnMic.disabled = micOpening || ears.vocalActive || ears.humActive;
   btnHum.disabled = micOpening || ears.vocalActive || listening;
+  humTiming.disabled = micOpening || ears.humActive;
   btnVocal.disabled = micOpening || listening || ears.humActive;
 }
 

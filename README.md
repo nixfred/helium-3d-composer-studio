@@ -83,7 +83,9 @@ These commands run inside the studio, so they do not need `allowDawTools`. Turni
 
 Hands-free mode runs [Silero VAD](https://github.com/snakers4/silero-vad) in the browser using a single WebAssembly thread. The studio serves the model and runtime locally on first use. Sustained speech starts a command. Isolated sounds and filler-only results such as “Mm.” stay out of the command display. If model loading fails, the microphone falls back to level detection. Hold Space for manual capture. These checks do not change which transcription provider receives a submitted command.
 
-**Hum** uses the selected mic and follows the transport position, loudness and phrasing of the performance. It tolerates brief dropouts and octave errors. Finishing the capture sends the detected notes directly to the studio with key snapping off. Replacing an existing lead saves the previous project as a take.
+**Hum** uses the selected mic. Press **H** to start and **H** again to finish. **On beat** automatically fits the detected notes to the project tempo, correcting early or late entrances and gradual drift. With playback stopped or no backing track, the first note starts on beat one. With backing tracks playing, Hum follows the playhead. It keeps the detected pitches and dynamics, tolerates brief dropouts and octave errors, and saves a take before replacing an existing lead.
+
+When timing changed, use the menu beside **Hum** to compare **On beat** with **As sung**. Both use the same captured notes. This comparison stays in the current tab until you edit or replace the lead, change sections or reload. The project stores the selected timing. Each new hum starts with correction on.
 
 For a studio with open speakers, add `"defaultMicMode": "natural"` to the host's local `.studio-config.json` and restart Helium. This enables echo cancellation for browsers without a saved mic mode. Use `filtered` for noise suppression and automatic gain as well, or `direct` for headphones (the default). Each browser still chooses its own input device and can override the mode in Microphone Settings.
 
