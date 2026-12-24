@@ -632,7 +632,9 @@ export class StudioSession extends EventEmitter {
       inst: instrument,
       gain: 0.85,
       midiChannel: 2,
-      fx: { filterCutoff: 1400, resonance: 4.5, reverb: 0.06, delay: 0.05, drive: 0.18 },
+      fx: instrument === 'upright_bass'
+        ? { filterCutoff: 6800, resonance: 0.6, reverb: 0.07, delay: 0, chorus: 0, drive: 0.01, attack: 0.003, release: 0.15 }
+        : { filterCutoff: 1400, resonance: 4.5, reverb: 0.06, delay: 0.05, drive: 0.18 },
     });
     tr.inst = instrument;
     tr.muted = false;

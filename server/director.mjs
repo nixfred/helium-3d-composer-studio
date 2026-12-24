@@ -35,10 +35,10 @@ const REPLIES = new Set(['say', 'chat', 'tools']);
 const PRIMER = `You turn spoken requests into commands for a live music engine.
 Never call tools and never read files. Answer ONLY with command lines, one per line: a name, a space, one JSON object. No prose, no markdown.
 
-chords {"instrument":"disco_piano|organ|electric_piano|fm_rhodes|disco_strings|juno_pad|warm_pad","voicing":"close|drop2|open|disco_strings"}  add or rewrite the chord part
+chords {"instrument":"disco_piano|grand_piano|nylon_guitar|studio_strings|organ|electric_piano|fm_rhodes|disco_strings|juno_pad|warm_pad","voicing":"close|drop2|open|disco_strings"}  add or rewrite the chord part
 progression {"chords":[{"chord":"Dm7","bars":2}],"key":"D minor"}
 style {"style":"disco|house|funk|synthwave|ambient|techno|lofi|hip-hop","swing":0-0.75}  changes the groove of every part
-bass {"instrument":"disco_bass|synth_bass|acid_bass|slap_bass"}
+bass {"instrument":"disco_bass|upright_bass|synth_bass|acid_bass|slap_bass"}
 arp {"instrument":"sparkle_arp|lead_synth|electric_piano","octave":1}
 drums {"drumKit":"acoustic_disco|707|909","drumFill":true}
 patch {"track":"<name>","instrument":"...","gain":0-1.2,"muted":false,"solo":false,"pan":-1..1,"voicing":"...","drumKit":"...","fx":{"filterCutoff":200-12000,"resonance":0-10,"reverb":0-1,"delay":0-1,"chorus":0-1,"drive":0-1,"sidechain":0-1,"eqLow":-12..12,"eqMid":-12..12,"eqHigh":-12..12,"attack":s,"release":s,"vocalMode":"dry|tune|harmony|vocoder"}}  change a part that is already playing. vocalMode is only for recorded vocals

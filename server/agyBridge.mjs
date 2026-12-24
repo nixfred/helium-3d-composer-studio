@@ -550,10 +550,12 @@ export class AgyBridge {
         return `Drums playing (${result.drumKit}, ${result.noteCount} notes).`;
       };
     }
-    if (/^(?:add|try|play|bring in) (?:a |the |some )?bass(?: ?line)?$/.test(command)) {
+    const bass = /^(?:add|try|play|bring in) (?:an? |the |some )?(?:(upright|acoustic|double|synth) )?bass(?: ?line)?$/.exec(command);
+    if (bass) {
       if (tracks.bass && tracks.bass.role !== 'bass') return null;
+      const instrument = bass[1] === 'synth' ? 'synth_bass' : bass[1] ? 'upright_bass' : tracks.bass?.inst;
       return () => {
-        const result = this.session.generateBassline({ instrument: tracks.bass?.inst });
+        const result = this.session.generateBassline({ instrument });
         return `Bass playing (${result.inst}, ${result.noteCount} notes).`;
       };
     }

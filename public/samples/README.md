@@ -1,11 +1,11 @@
 # Source recordings
 
-All 81 sounds are CC0 1.0 individual instrument recordings. No network service, loops or backing tracks are used.
+All 105 sounds are CC0 1.0 individual instrument recordings. No network service, loops or backing tracks are used.
 The drums and Kawai grand come from [Versilian Community Sample Library](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e).
-Cellos and violins come from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e).
+Cellos, violins and plucked upright bass come from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e).
 The nylon guitar comes from the [FreePats Spanish classical guitar](https://freepats.zenvoid.org/Guitar/acoustic-guitar.html), version 2019-06-18.
 
-The bank files store mono 32 kHz 16-bit FLAC. Each recording is high-passed, trimmed, peak-normalized and faded before padding into a fixed-duration slot. Loaders address slots by time to avoid resampling errors. Pitched sounds use the closest recorded root. Each drum key has multiple dynamics, with alternating takes where available.
+The bank files store mono 32 kHz 16-bit FLAC. Each recording is high-passed, trimmed, level-matched and faded before padding into a fixed-duration slot. Loaders address slots by time to avoid resampling errors. Pitched sounds use the closest recorded root. Each drum key has multiple dynamics, with alternating takes where available. The upright bank pairs two plucks per root in 2.8-second slots. The first 250 ms of each pluck sets the level, with a peak limit of 0.86.
 
 | Bank | Slot | Root or drum key | Original recording |
 | --- | ---: | ---: | --- |
@@ -90,3 +90,27 @@ The bank files store mono 32 kHz 16-bit FLAC. Each recording is high-passed, tri
 | strings | 13 | 79 | Strings/Violin Section/susVib/VlnEns_susVib_G4_v2.wav |
 | strings | 14 | 83 | Strings/Violin Section/susVib/VlnEns_susVib_B4_v2.wav |
 | strings | 15 | 86 | Strings/Violin Section/susVib/VlnEns_susVib_D5_v2.wav |
+| upright | 0 | 28 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E0_v3_rr1.wav |
+| upright | 1 | 28 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E0_v3_rr2.wav |
+| upright | 2 | 31 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G0_v3_rr1.wav |
+| upright | 3 | 31 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G0_v3_rr2.wav |
+| upright | 4 | 34 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_A#0_v1_rr1.wav |
+| upright | 5 | 34 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_A#0_v1_rr2.wav |
+| upright | 6 | 36 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C1_v1_rr1.wav |
+| upright | 7 | 36 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C1_v1_rr2.wav |
+| upright | 8 | 38 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_D1_v1_rr1.wav |
+| upright | 9 | 38 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_D1_v1_rr2.wav |
+| upright | 10 | 40 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E1_v3_rr1.wav |
+| upright | 11 | 40 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E1_v3_rr2.wav |
+| upright | 12 | 42 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_F#1_v1_rr1.wav |
+| upright | 13 | 42 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_F#1_v1_rr2.wav |
+| upright | 14 | 45 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_A1_v1_rr1.wav |
+| upright | 15 | 45 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_A1_v1_rr2.wav |
+| upright | 16 | 49 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C#2_v1_rr1.wav |
+| upright | 17 | 49 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C#2_v1_rr2.wav |
+| upright | 18 | 52 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E2_v1_rr1.wav |
+| upright | 19 | 52 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E2_v1_rr2.wav |
+| upright | 20 | 56 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#2_v1_rr1.wav |
+| upright | 21 | 56 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#2_v1_rr2.wav |
+| upright | 22 | 59 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_B2_v1_rr1.wav |
+| upright | 23 | 59 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_B2_v1_rr2.wav |

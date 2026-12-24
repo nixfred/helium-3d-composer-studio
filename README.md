@@ -23,7 +23,7 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 
 ## Recorded instruments
 
-The built-in player and WAV exports use 81 [CC0 recordings](public/samples/README.md) stored locally. A dropped drum WAV takes priority. Electronic kicks retain their synth body. With quick voice enabled, say “Add piano”, “Add guitar” or “Add strings” to control separate parts. The Mixer instrument selector changes a harmony track's sound without replacing its notes. If a bank fails to decode the synth stays available.
+The built-in player and WAV exports use 105 [CC0 recordings](public/samples/README.md) stored locally. A dropped drum WAV takes priority. Electronic kicks retain their synth body. With quick voice enabled, say “Add piano”, “Add guitar”, “Add strings” or “Add upright bass”. The upright bass alternates two plucks for repeated notes. Use the Mixer to change a bass or harmony track's sound while keeping its notes. If a bank fails to decode the synth stays available.
 
 ## Perform a loop
 

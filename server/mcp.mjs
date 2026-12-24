@@ -130,8 +130,8 @@ export const DAW_TOOLS = [
       properties: {
         instrument: {
           type: 'string',
-          enum: ['disco_bass', 'synth_bass', 'acid_bass', 'slap_bass'],
-          description: 'Bass synth patch (default: disco_bass).',
+          enum: ['disco_bass', 'upright_bass', 'synth_bass', 'acid_bass', 'slap_bass'],
+          description: 'Use upright_bass for recorded acoustic bass. Default is disco_bass.',
         },
         track: { type: 'string', description: 'Track name (default: bass).' },
         style: {
@@ -215,6 +215,7 @@ export const DAW_TOOLS = [
             'juno_pad',
             'warm_pad',
             'disco_bass',
+            'upright_bass',
             'synth_bass',
             'acid_bass',
             'slap_bass',

@@ -997,7 +997,7 @@ export class StudioAudioEngine {
       addOsc(carrier, stopAt + 0.12);
       addOsc(mod, stopAt + 0.12);
       addOsc(warmBody, stopAt + 0.12);
-    } else if (inst === 'disco_strings') {
+    } else if (inst === 'disco_strings' || inst === 'studio_strings') {
       // Brassy/lush multi-saw detuned disco string ensemble (#9)
       [-14, -5, 5, 14].forEach((det) => {
         const osc = this.ctx.createOscillator();
@@ -1066,7 +1066,7 @@ export class StudioAudioEngine {
       out.gain.exponentialRampToValueAtTime(0.0001, time + durSec + 0.09);
       addOsc(osc1);
       addOsc(osc2);
-    } else if (inst === 'disco_bass' || inst === 'synth_bass' || inst === 'acid_bass') {
+    } else if (inst === 'disco_bass' || inst === 'synth_bass' || inst === 'acid_bass' || inst === 'upright_bass') {
       const osc1 = this.ctx.createOscillator();
       const osc2 = this.ctx.createOscillator();
       osc1.type = 'sawtooth';

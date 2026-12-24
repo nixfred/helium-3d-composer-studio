@@ -262,12 +262,15 @@ export class StudioDrawer {
         </label>
       `;
 
-      if (tr.role === 'harmony') {
+      if (tr.role === 'harmony' || tr.role === 'bass') {
         const select = document.createElement('select');
         select.className = 'mixer-inst';
         select.setAttribute('aria-label', 'Instrument for ' + tr.name);
-        const patches = ['grand_piano', 'nylon_guitar', 'studio_strings', 'organ', 'juno_pad', 'fm_rhodes', 'warm_pad'];
+        const patches = tr.role === 'bass'
+          ? ['upright_bass', 'disco_bass', 'slap_bass', 'synth_bass', 'acid_bass']
+          : ['grand_piano', 'nylon_guitar', 'studio_strings', 'organ', 'juno_pad', 'fm_rhodes', 'warm_pad'];
         for (const name of new Set([tr.inst, ...patches])) {
+          if (typeof name !== 'string' || !name) continue;
           select.add(new Option(name.replaceAll('_', ' '), name));
         }
         select.value = tr.inst;
