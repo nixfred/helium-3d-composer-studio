@@ -2,17 +2,31 @@
 // Reusable Track Sub-Busses + Voice Pooling + Sidechain/EQ/Chorus/Saturation +
 // Sample-Backed Drum Kits + Live Vocal Audio Loop & FX Rack for Helium · 3D Composer Studio
 
+import { loadSamples, playRecording } from './sampleBank.js';
+
 function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-function makeSoftClipCurve(amount = 0.25) {
-  const n = 512;
-  const curve = new Float32Array(n);
-  const k = Math.max(0.01, amount * 22);
-  for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    curve[i] = ((1 + k) * x) / (1 + k * Math.abs(x));
+// An odd-length transfer curve maps digital silence to exactly zero.
+export function makeSoftClipCurve(amount = 0.25) {
+  const curve = new Float32Array(2049);
+  const k = 1 + Math.max(0, Math.min(1, amount)) * 3;
+  for (let i = 0; i < curve.length; i++) {
+    const x = (i * 2) / (curve.length - 1) - 1;
+    curve[i] = amount > 0 ? Math.tanh(k * x) / Math.tanh(k) : x;
+  }
+  return curve;
+}
+
+// A compressor can pass a fast transient. Leave the center linear and
+// round only the top of the waveform before the speech ducking stage.
+export function masterCurve() {
+  const curve = new Float32Array(4097);
+  for (let i = 0; i < curve.length; i++) {
+    const x = 4 * ((i * 2) / (curve.length - 1) - 1);
+    const excess = Math.abs(x) - 0.72;
+    curve[i] = excess <= 0 ? x : Math.sign(x) * (0.72 + 0.22 * Math.tanh(excess / 0.22));
   }
   return curve;
 }
@@ -59,6 +73,15 @@ function createWorkerTicker(intervalMs, onTick) {
   };
 }
 
+// Separate automation preserves user faders, solos and live edits.
+const sectionLevels = {
+  Intro:     { drums: [0.38, 0.76], bass: [0.1, 0.38],   other: [0.52, 0.84] },
+  Build:     { drums: [0.76, 1],    bass: [0.38, 0.9],   other: [0.84, 1] },
+  Breakdown: { drums: [0.08, 0.3],  bass: [0.12, 0.18],  other: [0.9, 0.62] },
+  Drop:      { drums: [1, 1],       bass: [1, 1],        other: [1, 1] },
+  Outro:     { drums: [0.92, 0],    bass: [0.84, 0],    other: [1, 0.08] },
+};
+
 function hashArrangementSignature(st) {
   if (!st) return '';
   const trackSigs = Object.entries(st.tracks || {})
@@ -70,10 +93,17 @@ function hashArrangementSignature(st) {
     })
     .join('|');
   const prog = (st.progression || []).map((p) => `${p.chord}:${p.bars}`).join(',');
-  return `${st.bpm}|${st.bars}|${st.style}|${st.voicing}|${st.activeSection}|${prog}|${trackSigs}`;
+  const section = st.sections?.[st.activeSection]?.fromLoop ? '' : st.activeSection;
+  return `${st.bpm}|${st.bars}|${st.style}|${st.voicing}|${section}|${prog}|${trackSigs}`;
 }
 
 export class StudioAudioEngine {
+  static loopSong(state) {
+    if (state?.playMode !== 'arrangement' || !state.arrangement?.length) return [];
+    return state.arrangement.every(name => state.sections?.[name]?.fromLoop === true &&
+      Object.hasOwn(sectionLevels, name)) ? state.arrangement : [];
+  }
+
   constructor({ onNoteTriggered, onQuantizeState, onSectionAdvance, onBarTick } = {}) {
     this.ctx = null;
     this.masterGain = null;
@@ -99,6 +129,8 @@ export class StudioAudioEngine {
 
     // Optional user-dropped drum WAV samples (#9)
     this.customDrumSamples = new Map();
+    this.samples = new Map();
+    this.sampleTurns = new Map();
 
     // Live vocal audio buffer & FX state (#10)
     this.vocalBuffer = null;
@@ -133,12 +165,14 @@ export class StudioAudioEngine {
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume();
       }
-      return;
+      return this.sampleLoad;
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AudioCtx();
     this._setupMasterGraph(this.ctx);
+    this.sampleLoad = loadSamples(this.ctx, this.onSampleError);
+    this.samples = await this.sampleLoad;
 
     this.startTime = this.ctx.currentTime;
     this.nextStepTime = this.ctx.currentTime + 0.05;
@@ -160,13 +194,17 @@ export class StudioAudioEngine {
   }
 
   _setupMasterGraph(ctx) {
-    // Master glue compressor -> soft ceiling limiter -> masterGain -> analyser -> destination
+    // Keep subsonic energy out of the dynamics detector.
+    this.mixInput = ctx.createBiquadFilter();
+    this.mixInput.type = 'highpass';
+    this.mixInput.frequency.value = 24;
+    this.mixInput.Q.value = -3;
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -14;
-    this.compressor.knee.value = 18;
-    this.compressor.ratio.value = 4.5;
-    this.compressor.attack.value = 0.006;
-    this.compressor.release.value = 0.14;
+    this.compressor.threshold.value = -16;
+    this.compressor.knee.value = 12;
+    this.compressor.ratio.value = 2.4;
+    this.compressor.attack.value = 0.018;
+    this.compressor.release.value = 0.16;
 
     this.limiter = ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -1.5;
@@ -185,8 +223,15 @@ export class StudioAudioEngine {
     this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
     this.timeData = new Uint8Array(this.analyser.frequencyBinCount);
 
+    const headroom = ctx.createGain();
+    headroom.gain.value = 0.25;
+    const ceiling = ctx.createWaveShaper();
+    ceiling.curve = masterCurve();
+    this.mixInput.connect(this.compressor);
     this.compressor.connect(this.limiter);
-    this.limiter.connect(this.masterGain);
+    this.limiter.connect(headroom);
+    headroom.connect(ceiling);
+    ceiling.connect(this.masterGain);
     this.masterGain.connect(this.analyser);
     this.analyser.connect(ctx.destination);
 
@@ -203,7 +248,7 @@ export class StudioAudioEngine {
     this.reverbSend.connect(reverbHp);
     reverbHp.connect(convolver);
     convolver.connect(reverbReturn);
-    reverbReturn.connect(this.compressor);
+    reverbReturn.connect(this.mixInput);
 
     // Tempo-synced dotted-8th stereo-ish delay send
     this.delaySend = ctx.createGain();
@@ -218,12 +263,16 @@ export class StudioAudioEngine {
     const delayReturn = ctx.createGain();
     delayReturn.gain.value = 0.35;
 
-    this.delaySend.connect(this.delayNode);
+    const delayHp = ctx.createBiquadFilter();
+    delayHp.type = 'highpass';
+    delayHp.frequency.value = 160;
+    this.delaySend.connect(delayHp);
+    delayHp.connect(this.delayNode);
     this.delayNode.connect(delayFilter);
     delayFilter.connect(delayFeedback);
     delayFeedback.connect(this.delayNode);
     delayFilter.connect(delayReturn);
-    delayReturn.connect(this.compressor);
+    delayReturn.connect(this.mixInput);
 
     this.noiseBuffer = this._createNoiseBuffer(ctx);
   }
@@ -370,6 +419,16 @@ export class StudioAudioEngine {
       (t) => (t.notes && t.notes.length > 0) || t.role === 'vocals',
     );
     const arrangementChanged = hashArrangementSignature(this.state) !== hashArrangementSignature(newState);
+    const wasSong = StudioAudioEngine.loopSong(this.state).length > 0;
+    const isSong = StudioAudioEngine.loopSong(newState).length > 0;
+    if (wasSong !== isSong || this.state.activeSection !== newState.activeSection) this.nextSongSection = null;
+    if (isSong && !wasSong) this.currentStep = 0;
+    if (wasSong && !isSong && this.ctx) {
+      for (const { sectionGain } of this.trackBusses.values()) {
+        sectionGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        sectionGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.015);
+      }
+    }
 
     // Always apply transport, visuals, and live mixer/FX parameters immediately (zero lag!)
     this.state.playing = newState.playing;
@@ -398,6 +457,7 @@ export class StudioAudioEngine {
 
     const shouldQuantize =
       arrangementChanged &&
+      wasSong === isSong &&
       hadActiveTracks &&
       this.state.playing &&
       this.ctx &&
@@ -518,7 +578,11 @@ export class StudioAudioEngine {
       const invert = ctx.createGain();
       invert.gain.value = -1;
       const stereo = ctx.createChannelMerger(2);
-      chorusDelay.connect(width);
+      const sideHighpass = ctx.createBiquadFilter();
+      sideHighpass.type = 'highpass';
+      sideHighpass.frequency.value = 180;
+      chorusDelay.connect(sideHighpass);
+      sideHighpass.connect(width);
       width.connect(stereo, 0, 0);
       width.connect(invert);
       invert.connect(stereo, 0, 1);
@@ -556,12 +620,14 @@ export class StudioAudioEngine {
       chorusWet.connect(sidechainGain);
       stereo.connect(sidechainGain);
 
-      sidechainGain.connect(gainNode);
+      const sectionGain = ctx.createGain();
+      sidechainGain.connect(sectionGain);
+      sectionGain.connect(gainNode);
       if (panner) {
         gainNode.connect(panner);
-        panner.connect(this.compressor);
+        panner.connect(this.mixInput);
       } else {
-        gainNode.connect(this.compressor);
+        gainNode.connect(this.mixInput);
       }
 
       gainNode.connect(revSend);
@@ -578,6 +644,7 @@ export class StudioAudioEngine {
         chorusWet,
         width,
         sidechainGain,
+        sectionGain,
         gainNode,
         panner,
         revSend,
@@ -602,7 +669,8 @@ export class StudioAudioEngine {
 
     bus.role = track.role || bus.role;
     bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1, fx.trim ?? 1)), now, 0.015);
-    bus.width.gain.setTargetAtTime(Math.max(0, Math.min(0.6, fx.width ?? 0)), now, 0.02);
+    const width = fx.width ?? (bus.role === 'harmony' ? 0.25 : bus.role === 'arp' ? 0.16 : 0);
+    bus.width.gain.setTargetAtTime(Math.max(0, Math.min(0.6, width)), now, 0.02);
     bus.gainNode.gain.setTargetAtTime(targetGain, now, 0.015);
     if (bus.panner) {
       bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, track.pan ?? 0)), now, 0.02);
@@ -614,8 +682,8 @@ export class StudioAudioEngine {
     bus.revSend.gain.setTargetAtTime(Math.max(0, Math.min(1, (fx.reverb ?? 0.2) * 0.75)), now, 0.02);
     bus.delSend.gain.setTargetAtTime(Math.max(0, Math.min(1, (fx.delay ?? 0.1) * 0.6)), now, 0.02);
 
-    const drive = Math.max(0, Math.min(1, Number(fx.drive) || 0.06));
-    if (Math.abs(drive - bus.lastDrive) > 0.03) {
+    const drive = Math.max(0, Math.min(1, fx.drive ?? 0.06));
+    if (drive !== bus.lastDrive) {
       bus.shaper.curve = makeSoftClipCurve(drive);
       bus.lastDrive = drive;
     }
@@ -692,6 +760,18 @@ export class StudioAudioEngine {
     this.isRunning = false;
   }
 
+  _scheduleSectionStep(name, step, total, time) {
+    const levels = sectionLevels[name];
+    if (!levels) return;
+    const fraction = step / Math.max(1, total - 1);
+    for (const { sectionGain, role } of this.trackBusses.values()) {
+      const [start, end] = Object.hasOwn(levels, role) ? levels[role] : levels.other;
+      const value = start + fraction * (end - start);
+      if (time === 0) sectionGain.gain.setValueAtTime(value, time);
+      else sectionGain.gain.setTargetAtTime(value, time, 0.012);
+    }
+  }
+
   _schedulerTick() {
     if (!this.ctx || !this.state || !this.state.playing) return;
 
@@ -735,6 +815,12 @@ export class StudioAudioEngine {
         }, startDelayMs);
       }
 
+      // Lookahead can cross a boundary before the WebSocket reply arrives.
+      if (StudioAudioEngine.loopSong(this.state).length) {
+        const name = this.nextSongSection || this.state.activeSection;
+        this._scheduleSectionStep(name, stepIndex, totalSteps, this.nextStepTime);
+      }
+
       // Schedule vocal AudioBuffer loop on bar 1 (#10)
       if (stepIndex === 0 && this.vocalBuffer && this.state.tracks?.vocals) {
         this._scheduleVocalLoop(this.nextStepTime);
@@ -765,6 +851,7 @@ export class StudioAudioEngine {
           ? arrangementIndex
           : arrangement.indexOf(activeSection);
         const nextIndex = (idx + 1) % arrangement.length;
+        if (StudioAudioEngine.loopSong(this.state).length) this.nextSongSection = arrangement[nextIndex];
         this.onSectionAdvance(arrangement[nextIndex], nextIndex);
       }
       this.currentStep = nextStep;
@@ -903,9 +990,13 @@ export class StudioAudioEngine {
       if (note.midi === 36) {
         this._triggerSidechainDuck(time, bpm);
       }
-      this._triggerDrum(note.midi, time, vel, track, bus);
+      if (!playRecording(this, track, note.midi, vel, time, durSec, bus)) {
+        this._triggerDrum(note.midi, time, vel, track, bus);
+      }
       return;
     }
+
+    if (playRecording(this, track, note.midi, vel, time, durSec, bus)) return;
 
     const out = this.ctx.createGain();
     out.gain.setValueAtTime(0.0001, time);
@@ -987,7 +1078,7 @@ export class StudioAudioEngine {
       addOsc(carrier, stopAt + 0.12);
       addOsc(mod, stopAt + 0.12);
       addOsc(warmBody, stopAt + 0.12);
-    } else if (inst === 'disco_strings') {
+    } else if (inst === 'disco_strings' || inst === 'studio_strings') {
       // Brassy/lush multi-saw detuned disco string ensemble (#9)
       [-14, -5, 5, 14].forEach((det) => {
         const osc = this.ctx.createOscillator();
@@ -1056,26 +1147,39 @@ export class StudioAudioEngine {
       out.gain.exponentialRampToValueAtTime(0.0001, time + durSec + 0.09);
       addOsc(osc1);
       addOsc(osc2);
-    } else if (inst === 'disco_bass' || inst === 'synth_bass' || inst === 'acid_bass') {
+    } else if (inst === 'disco_bass' || inst === 'synth_bass' || inst === 'acid_bass' || inst === 'upright_bass') {
       const osc1 = this.ctx.createOscillator();
       const osc2 = this.ctx.createOscillator();
       osc1.type = 'sawtooth';
-      osc2.type = inst === 'acid_bass' ? 'square' : 'sine';
+      osc2.type = inst === 'acid_bass' ? 'square' : 'triangle';
       osc1.frequency.setValueAtTime(freq, time);
-      osc2.frequency.setValueAtTime(inst === 'disco_bass' ? freq * 0.5 : freq, time);
+      osc2.frequency.setValueAtTime(freq, time);
+      osc2.detune.setValueAtTime(-Math.min(12, Math.abs(fx.detune ?? 5)), time);
+
+      // Keep the sub centered and independent of the resonant filter sweep.
+      // Low notes already sit in the sub register. Don't halve them again.
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(freq >= 72 ? freq / 2 : freq, time);
+      const subLevel = this.ctx.createGain();
+      subLevel.gain.value = 0.37 * vel;
+      sub.connect(subLevel);
+      subLevel.connect(out);
+      addOsc(sub);
 
       const g1 = this.ctx.createGain();
       const g2 = this.ctx.createGain();
-      g1.gain.value = 0.55 * vel;
-      g2.gain.value = 0.52 * vel;
+      g1.gain.value = 0.34 * vel;
+      g2.gain.value = 0.22 * vel;
       osc1.connect(g1);
       osc2.connect(g2);
       g1.connect(filter);
       g2.connect(filter);
 
       const cutoff = fx.filterCutoff || 1400;
-      filter.Q.setValueAtTime(inst === 'acid_bass' ? 9.5 : 4.2, time);
-      filter.frequency.setValueAtTime(cutoff * 2.4, time);
+      const resonance = (fx.resonance ?? 4.2) + (inst === 'acid_bass' ? 3 : 0);
+      filter.Q.setValueAtTime(Math.max(0, Math.min(12, resonance)), time);
+      filter.frequency.setValueAtTime(Math.min(16000, cutoff * (1.3 + vel)), time);
       filter.frequency.exponentialRampToValueAtTime(Math.max(180, cutoff * 0.55), time + Math.min(0.22, durSec));
 
       out.gain.linearRampToValueAtTime(0.95, time + 0.008);

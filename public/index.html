@@ -6,7 +6,7 @@
     <title>Helium · 3D Composer Studio</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
+  <body class="choosing-instrument">
     <canvas id="scene-canvas"></canvas>
 
     <div class="studio-ui">
@@ -20,7 +20,7 @@
 
         <div class="controls-bar">
           <div class="control-group" aria-label="Transport and history">
-            <button id="btn-play" class="pill-btn active" title="Play or pause (Shift+Space)" aria-keyshortcuts="Shift+Space">▶ Playing</button>
+            <button id="btn-play" class="pill-btn" title="Play or pause (Shift+Space)" aria-keyshortcuts="Shift+Space">Play</button>
             <button id="btn-undo" class="pill-btn" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
             <button id="btn-redo" class="pill-btn" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
             <button id="btn-save-take" class="pill-btn" title="Save current groove as a named Take">★ Take</button>
@@ -73,12 +73,28 @@
         </div>
       </header>
 
-      <button id="audio-unlock-btn" class="audio-banner">
+      <button id="audio-unlock-btn" class="audio-banner hidden">
         Click anywhere to enable live studio audio
       </button>
 
       <!-- Middle Overlay: JSON_STREAM left, Active Tracks right -->
       <main class="middle-grid">
+        <section id="starter" aria-labelledby="starter-title">
+          <h2 id="starter-title">What instrument comes in first?</h2>
+          <p>Tap <kbd>Space</kbd> and say “Add drums”, type a request, or choose below.</p>
+          <div id="starter-parts">
+            <button data-first="drums"><svg viewBox="0 0 32 32"><ellipse cx="16" cy="14" rx="12" ry="4"/><path d="M4 14v9c1 6 23 6 24 0v-9M10 18v8m12-8v8M15 13 7 4m11 8 9-9"/></svg>Drums</button>
+            <button data-first="bass"><svg viewBox="0 0 32 32"><path d="M2 16c7-32 9 32 16 0s7 22 12 0"/></svg>Bass</button>
+            <button data-first="piano"><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="2"/><path d="M10 6v20m6-20v20m6-20v20M9 6v11h2V6m10 0v11h2V6"/></svg>Piano</button>
+            <button data-first="guitar"><svg viewBox="0 0 32 32"><path d="M18 10c-4-4-7 1-8 4-9 1-8 9-5 12s11 4 13-5c3-1 8-4 4-8M13 19 27 4l2 2-14 15M8 21l3 3"/><circle cx="14" cy="19" r="3"/></svg>Guitar</button>
+            <button data-first="strings"><svg viewBox="0 0 32 32"><path d="M4 26 12 6M10 26l8-20M16 26l8-20M22 26l7-18M3 15l26 5"/></svg>Strings</button>
+            <button data-first="arpeggiator"><svg viewBox="0 0 32 32"><path d="M3 24h6v-6h6v-6h6V6h7"/></svg>Arp</button>
+          </div>
+          <div id="starter-saved" hidden>
+            <button id="resume-project"></button>
+            <span>Choosing a new instrument saves the current project as a take.</span>
+          </div>
+        </section>
         <section id="performance" aria-label="Performance studio" hidden>
           <div class="performance-tools">
             <select id="performance-track" class="pill-select" aria-label="Edit track"></select>

@@ -315,6 +315,7 @@ export class StudioSession extends EventEmitter {
   getSnapshot() {
     return {
       ...this.state,
+      editRevision: this.nextSnapshotId,
       elapsed: this.elapsedLabel(),
       history: this.getHistorySummary(),
       streamLog: this.streamLog.slice(-60),
@@ -472,6 +473,42 @@ export class StudioSession extends EventEmitter {
   }
 
   // === DAW TOOL IMPLEMENTATIONS ===
+
+  startInstrument(text, revision) {
+    const command = String(text).trim().toLowerCase().replace(/[.,!?]+$/, '').replace(/\s+/g, ' ');
+    const hasProject = Object.keys(this.state.tracks).length || Object.keys(this.state.sections).length;
+    if (revision !== this.nextSnapshotId) {
+      return { ok: false, error: 'The project changed. Choose again or resume it.' };
+    }
+    if (hasProject && /^(play|resume|continue)( the)?( last| saved)?( music| song| project)?$/.test(command)) {
+      this.sessionControl({ playing: true });
+      return { ok: true, response: 'Resumed project.' };
+    }
+    const choice = /^(?:please )?(?:(?:add|play|give me|bring in|start with|start off with) )?(?:a |an |the |some )?(drums?|drum beat|beat|bass|bass ?line|piano|grand piano|chords|strings|guitar|acoustic guitar|organ|arp|arpeggiator)$/.exec(command)?.[1];
+    if (!choice) return { ok: false, error: 'Name one instrument to start, or choose a button.' };
+
+    // Build in isolation. Only commit a successful choice, as one undo step.
+    const fresh = new StudioSession();
+    for (const key of ['session', 'bpm', 'bars', 'window', 'style', 'swing', 'humanize', 'visuals']) {
+      fresh.state[key] = structuredClone(this.state[key]);
+    }
+    const electronic = ['techno', 'house', 'hip-hop'].includes(fresh.state.style);
+    if (/drum|beat/.test(choice)) fresh.generateDrums({ drumKit: electronic ? '909' : 'acoustic_disco' });
+    else if (choice.startsWith('bass')) fresh.generateBassline({ instrument: electronic ? 'synth_bass' : 'disco_bass' });
+    else if (choice.startsWith('arp')) fresh.generateArp();
+    else if (choice.includes('guitar')) fresh.generateHarmony({ track: 'guitar', instrument: 'nylon_guitar' });
+    else if (choice === 'strings') fresh.generateHarmony({ track: 'strings', instrument: 'disco_strings' });
+    else if (choice.includes('piano')) fresh.generateHarmony({ track: 'piano', instrument: 'disco_piano' });
+    else fresh.generateHarmony({ instrument: choice === 'organ' ? 'organ' : 'disco_piano' });
+
+    const saved = hasProject ? this.saveTake({ description: 'Before starting with ' + choice }).take : null;
+    this.pushHistory('Start with ' + choice);
+    this.applyMusicalState(fresh.captureMusicalState());
+    this.state.playing = true;
+    this.logStreamEvent({ event: 'tool.call', intent: fresh.streamLog.at(-1).intent });
+    this.emitState();
+    return { ok: true, response: 'Started with ' + choice + '.' + (saved ? ' Previous project saved as ' + saved.name + '.' : '') };
+  }
 
   generateHarmony({ instrument = 'disco_piano', track = 'harmony', style, voicing } = {}) {
     this.pushHistory(`Generate harmony (${instrument})`);
@@ -632,7 +669,9 @@ export class StudioSession extends EventEmitter {
       inst: instrument,
       gain: 0.85,
       midiChannel: 2,
-      fx: { filterCutoff: 1400, resonance: 4.5, reverb: 0.06, delay: 0.05, drive: 0.18 },
+      fx: instrument === 'upright_bass'
+        ? { filterCutoff: 6800, resonance: 0.6, reverb: 0.07, delay: 0, chorus: 0, drive: 0.01, attack: 0.003, release: 0.15 }
+        : { filterCutoff: 1400, resonance: 4.5, reverb: 0.06, delay: 0.05, drive: 0.18 },
     });
     tr.inst = instrument;
     tr.muted = false;
@@ -725,10 +764,16 @@ export class StudioSession extends EventEmitter {
     const tracks = Object.values(this.state.tracks).filter(t => Object.hasOwn(profiles, t.role));
     if (!tracks.length) return { ok: false, error: 'Add a track first.' };
     this.pushHistory('Clean mix');
+    const layers = tracks.filter(track => track.role === 'harmony');
     for (const tr of tracks) {
       const [trim, gain, pan, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain] = profiles[tr.role];
       Object.assign(tr, { gain, pan });
-      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive: 0.01, chorus: 0 };
+      if (tr.role === 'harmony' && layers.length > 1) {
+        tr.pan = 0.68 * layers.indexOf(tr) / (layers.length - 1) - 0.34;
+        tr.gain /= Math.sqrt(layers.length);
+      }
+      const drive = tr.role === 'bass' ? 0.16 : 0.01;
+      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive, chorus: 0 };
     }
     this.logStreamEvent({ event: 'tool.call', intent: { action: 'compose.clean_mix' } });
     this.emitState();
@@ -1135,6 +1180,8 @@ export class StudioSession extends EventEmitter {
     this.state.arrangementIndex = Number.isInteger(index) && this.state.arrangement[index] === section.name
       ? index
       : this.state.arrangement.indexOf(section.name);
+    // A loop arrangement only automates the mix. Preserve live edits and recorded parts.
+    if (section.fromLoop === true) return;
     this.state.bars = section.bars;
     this.state.window = `${section.bars} bars (${section.bars * 4} beats)`;
     if (section.style) this.state.style = section.style;
@@ -1283,8 +1330,27 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  setArrangement({ sequence = [], playMode } = {}) {
-    this.pushHistory('Set arrangement');
+  setArrangement({ sequence = [], playMode, fromLoop = false } = {}) {
+    if (fromLoop === true) {
+      const parts = Object.values(this.state.tracks);
+      const solo = parts.some(t => t.solo);
+      if (!parts.some(t => !t.muted && (!solo || t.solo) && (t.gain ?? 1) > 0 && (t.notes?.length || t.vocalMeta))) {
+        return { ok: false, error: 'Add or unmute an instrument first.' };
+      }
+      if (Object.values(this.state.sections).some(s => s.fromLoop !== true)) {
+        return { ok: false, error: 'This project has custom sections. Use Song to play them.' };
+      }
+      sequence = ['Intro', 'Build', 'Breakdown', 'Drop', 'Outro'];
+      playMode = 'arrangement';
+      this.pushHistory('Arrange loop');
+      this.state.sections = Object.fromEntries(sequence.map(name => [
+        name, { name, bars: this.state.bars, progression: [], fromLoop: true },
+      ]));
+      this.state.activeSection = sequence[0];
+      this.state.playing = true;
+    } else {
+      this.pushHistory('Set arrangement');
+    }
     const resolved = [];
     for (const item of sequence || []) {
       const key = this._findSectionKey(item);

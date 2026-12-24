@@ -21,17 +21,23 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
     - **Hum melody** uses autocorrelation to detect pitches and transcribe them onto `topLine`.
     - **Record loop** captures a vocal take for local playback in the recording tab.
 
+## Recorded instruments
+
+The built-in player and WAV exports use 105 [CC0 recordings](public/samples/README.md) stored locally. A dropped drum WAV takes priority. Electronic kicks retain their synth body. With quick voice enabled, say “Add piano”, “Add guitar”, “Add strings” or “Add upright bass”. The upright bass alternates two plucks for repeated notes. Use the Mixer to change a bass or harmony track's sound while keeping its notes. If a bank fails to decode the synth stays available.
+
 ## Perform a loop
 
 Click **Perform** or choose **Continue Offline** during setup. The transport and projects are shared with the regular studio. Quick commands run locally when the composer queue is idle. Other requests still use the configured composer. For local speech recognition, choose **Local Fast STT Only** and set up a supported recognizer. Auto mode can send audio to the native provider.
 
-1. Choose **70s Disco in D minor** in Presets for a complete loop. To build from silence on first launch, undo the initial techno preset instead.
+1. The studio opens in silence. Pick a first instrument, type its name or tap Space and say “Add drums”. Resume keeps the saved project. Choosing a new instrument stores the previous project as a take before starting a new loop. A different tab stays silent until you explicitly start playback there.
 2. Click the suggested phrases or type them. Try “We want some chords”, “Switch to organ”, “Bring in a bass line”, “Add drums” and “Add a sparkling arp”. Space starts listening.
 3. Press **H** to hum and **H** again to finish. Select the lead in the loop view. Drag a note horizontally in sixteenth-note steps or vertically in semitones. Click empty space or move the slider to cue the local transport. **F** projects the parts as lanes moving toward you.
 4. Press **V** and sing after the count-in. Select **Tune to key**, **Harmony** or **Vocoder**, or say “Tune vocals”, “Harmony vocals”, “Vocoder vocals” or “Dry vocals”. The next loop after processing uses the new sound. Tuning works best on a single clear voice. Harmony adds a diatonic third. Original keeps the normal vocal mixer chain.
 5. **Clean mix** balances existing tracks, keeps bass centered, spreads upper parts, and ducks accompaniment on kicks. Use **Undo** and **Redo** to compare without regenerating notes.
 
 The dry microphone take stays in the recording tab. WAV mix and stem exports include the selected processing. Save the audio before reloading, changing projects or replacing the take. Project files and undo history keep settings, not recorded audio.
+
+Say **“Build a song”** or click **Build song** in Studio to play a five-section mix of your loop. Intro, Build, Breakdown, Drop and Outro each last one loop. The mix changes over time while your notes, mute, solo and fader settings stay intact. **Loop** or **“Back to the loop”** returns to the original mix. Stereo WAV and stems include all five sections in Song mode. MIDI keeps your original notes. Custom sections are protected.
 
 ## Prerequisites
 

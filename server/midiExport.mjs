@@ -60,11 +60,16 @@ function mapInstrumentToGmProgram(inst, role) {
     case 'electric_piano':
     case 'fm_rhodes':
       return 4; // Electric Piano 1
+    case 'nylon_guitar':
+      return 24; // Nylon-string acoustic guitar
+    case 'studio_strings':
     case 'disco_strings':
       return 48; // String Ensemble 1
     case 'warm_pad':
     case 'juno_pad':
       return 89; // Pad 2 (warm)
+    case 'upright_bass':
+      return 32; // Acoustic Bass
     case 'disco_bass':
     case 'slap_bass':
       return 36; // Slap Bass 1

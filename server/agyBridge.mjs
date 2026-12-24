@@ -497,6 +497,12 @@ export class AgyBridge {
     if (/^add (?:an? )?(?:sparkling )?(?:arp|arpeggiator|arpeggiator type thing, sparkling on top of everything)$/.test(command)) {
       return edit(() => this.session.generateArp({}), 'Arpeggiator added.');
     }
+    if (/^(?:arrange (?:this|the) loop|build (?:a |the )?song|turn (?:this|it|this loop) into a song|make (?:this )?a song)$/.test(command)) {
+      return edit(() => this.session.setArrangement({ fromLoop: true }), 'Playing Intro, Build, Breakdown, Drop and Outro.');
+    }
+    if (/^(?:loop (?:it|this|the beat)|back to (?:the )?loop|loop mode)$/.test(command)) {
+      return edit(() => this.session.switchSection({ playMode: 'loop' }), 'Loop mode.');
+    }
     if (/^clean (?:up )?(?:the )?mix$/.test(command)) return edit(() => this.session.cleanMix(), 'Clean mix applied.');
     if (command === 'undo' || command === 'redo') return edit(() => this.session[command](), command);
     const mute = /^(unmute|mute) (?:the )?(drums|bass|bass ?line|chords|harmony|vocals|arp|arpeggiator)$/.exec(command);
@@ -508,6 +514,22 @@ export class AgyBridge {
       const muted = mute[1] === 'mute';
       return edit(() => this.session.setPatch({ track: matches[0], muted }),
         `${muted ? 'Muted' : 'Unmuted'} ${mute[2]}.`);
+    }
+    const part = /^(mute|unmute) (?:the )?(piano|guitar|strings)$/.exec(command);
+    if (part && tracks[part[2]]?.role === 'harmony') {
+      return edit(() => this.session.setPatch({ track: part[2], muted: part[1] === 'mute' }),
+        (part[1] === 'mute' ? 'Muted ' : 'Unmuted ') + part[2] + '.');
+    }
+    const acoustic = /^(add|bring in|play|switch(?: the chords)? to) (?:a |an |some |the )?(?:grand |acoustic |nylon |studio )?(piano|guitar|strings)$/.exec(command);
+    if (acoustic) {
+      const name = acoustic[2];
+      const instrument = { piano: 'grand_piano', guitar: 'nylon_guitar', strings: 'studio_strings' }[name];
+      if (acoustic[1].startsWith('switch')) {
+        if (tracks.harmony?.role !== 'harmony') return null;
+        return edit(() => this.session.setPatch({ track: 'harmony', instrument }), 'Chords on ' + name + '.');
+      }
+      if (tracks[name] && tracks[name].role !== 'harmony') return null;
+      return edit(() => this.session.generateHarmony({ track: name, instrument }), 'Added ' + name + '.');
     }
     const vocal = /^(dry|tune|harmony|vocoder) vocals?$/.exec(command);
     if (vocal) return edit(() => this.session.setPatch({
@@ -534,17 +556,19 @@ export class AgyBridge {
         return `Drums playing (${result.drumKit}, ${result.noteCount} notes).`;
       };
     }
-    if (/^(?:add|try|play|bring in) (?:a |the |some )?bass(?: ?line)?$/.test(command)) {
+    const bass = /^(?:add|try|play|bring in) (?:an? |the |some )?(?:(upright|acoustic|double|synth) )?bass(?: ?line)?$/.exec(command);
+    if (bass) {
       if (tracks.bass && tracks.bass.role !== 'bass') return null;
+      const instrument = bass[1] === 'synth' ? 'synth_bass' : bass[1] ? 'upright_bass' : tracks.bass?.inst;
       return () => {
-        const result = this.session.generateBassline({ instrument: tracks.bass?.inst });
+        const result = this.session.generateBassline({ instrument });
         return `Bass playing (${result.inst}, ${result.noteCount} notes).`;
       };
     }
     return null;
   }
 
-  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false } = {}) {
+  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false, openingRevision } = {}) {
     const recordPrompt = (fields) => micEntry
       ? this.session.updateMicPrompt(micEntry, { ...fields, status: 'Working' })
       : this.session.logStreamEvent(fields);
@@ -570,6 +594,18 @@ export class AgyBridge {
       transcript,
       ...(humNotes ? { notes: humNotes } : {}),
     });
+
+    if (openingRevision !== undefined && !humNotes) {
+      this.session.setActivePromptEventId(streamEntry.id);
+      try {
+        const result = this.inFlight || this.queue.length
+          ? { ok: false, error: 'The composer is busy. Wait for it to finish, then choose an instrument.' }
+          : this.session.startInstrument(transcript, openingRevision);
+        return Promise.resolve({ direct: true, started: result.ok, response: result.response || result.error });
+      } finally {
+        this.session.setActivePromptEventId(null);
+      }
+    }
 
     if (quickVoice && !this.inFlight && !this.queue.length) {
       const run = Array.isArray(humNotes) && humNotes.length

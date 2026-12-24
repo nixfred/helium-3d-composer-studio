@@ -180,13 +180,13 @@ export class StudioDrawer {
                 `<button class="sec-pill${index === current ? ' active' : ''}" data-sec-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
             )
             .join('<span class="sec-arrow">→</span>')
-        : `<span class="sec-hint">Single loop (${this.state.bars || 4} bars) · Ask Helium to add Intro / Breakdown / Chorus</span>`;
+        : `<span class="sec-hint">${this.state.bars || 4} bar loop · Say “Build a song” to arrange it</span>`;
 
     this.sectionBarEl.innerHTML = `
       <div class="sec-pills">${pillsHtml}</div>
       <div class="sec-actions">
         <button class="sec-pill${playMode === 'loop' ? ' active' : ''}" data-play-mode="loop">Loop</button>
-        <button class="sec-pill${playMode === 'arrangement' ? ' active' : ''}" data-play-mode="arrangement">Song</button>
+        <button class="sec-pill${playMode === 'arrangement' ? ' active' : ''}" data-play-mode="arrangement">${list.length ? 'Song' : 'Build song'}</button>
       </div>
     `;
 
@@ -197,7 +197,14 @@ export class StudioDrawer {
     });
     this.sectionBarEl.querySelectorAll('[data-play-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.onDirectTool('compose_switch_section', { playMode: btn.getAttribute('data-play-mode') });
+        const mode = btn.getAttribute('data-play-mode');
+        if (mode === 'arrangement' && !list.length) {
+          this.onDirectTool('compose_set_arrangement', { fromLoop: true });
+        } else if (mode === 'arrangement' && !arrangement.length) {
+          this.onDirectTool('compose_set_arrangement', { sequence: list, playMode: mode });
+        } else {
+          this.onDirectTool('compose_switch_section', { playMode: mode });
+        }
       });
     });
   }
@@ -262,6 +269,23 @@ export class StudioDrawer {
         </label>
       `;
 
+      if (tr.role === 'harmony' || tr.role === 'bass') {
+        const select = document.createElement('select');
+        select.className = 'mixer-inst';
+        select.setAttribute('aria-label', 'Instrument for ' + tr.name);
+        const patches = tr.role === 'bass'
+          ? ['upright_bass', 'disco_bass', 'slap_bass', 'synth_bass', 'acid_bass']
+          : ['grand_piano', 'nylon_guitar', 'studio_strings', 'organ', 'juno_pad', 'fm_rhodes', 'warm_pad'];
+        for (const name of new Set([tr.inst, ...patches])) {
+          if (typeof name !== 'string' || !name) continue;
+          select.add(new Option(name.replaceAll('_', ' '), name));
+        }
+        select.value = tr.inst;
+        select.addEventListener('change', () => {
+          this.onDirectTool('compose_set_patch', { track: tr.name, instrument: select.value });
+        });
+        strip.querySelector('.mixer-inst').replaceWith(select);
+      }
       strip.querySelector('.ms-btn.mute').addEventListener('click', () => {
         this.onDirectTool('compose_set_patch', { track: tr.name, muted: !tr.muted });
       });
