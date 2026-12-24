@@ -7,7 +7,7 @@ import { DAW_TOOLS, executeDawTool, handleMcpRequest } from '../server/mcp.mjs';
 describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
   it('records snapshots for every musical mutation and supports single & multi-step undo/redo without stopping playback', () => {
     const session = new StudioSession();
-    assert.equal(session.state.playing, true);
+    assert.equal(session.state.playing, false);
     assert.equal(session.getHistorySummary().canUndo, false);
 
     // Step 1: Harmony

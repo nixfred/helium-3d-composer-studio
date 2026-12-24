@@ -206,7 +206,7 @@ body.projection-mode .mic-popover {
 #starter svg { display: block; margin: 0 auto 6px; width: 30px; fill: none;
   stroke: #71e4ef; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #starter button:hover, #starter button:focus-visible { border-color: #8fe9fa; background: #20334b; }
-#starter button:disabled { opacity: 0.55; cursor: wait; }
+#starter[aria-busy] button { opacity: 0.65; cursor: wait; }
 #starter #resume-project { margin: 15px 0 4px; padding: 8px 15px; background: transparent; color: #86f6d1; }
 #starter-saved span { display: block; font-size: 12px; }
 @media (max-width: 610px) {
@@ -1114,24 +1114,6 @@ body.projection-mode .mic-popover {
 @keyframes pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.45); opacity: 0.6; }
-}
-
-/* Audio Start Gate Banner (Web Audio requires user gesture) */
-.audio-banner {
-  align-self: center;
-  margin-top: 12px;
-  padding: 10px 20px;
-  border-radius: 999px;
-  background: var(--action-bg);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.audio-banner.hidden {
-  display: none;
 }
 
 /* Initial Setup Modal */

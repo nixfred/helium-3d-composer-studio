@@ -4,9 +4,10 @@ import { StudioSession } from '../server/session.mjs';
 import { AgyBridge } from '../server/agyBridge.mjs';
 
 it('first instrument starts one audible part and the next command layers another', async () => {
-  for (const name of ['drums', 'bass', 'piano', 'guitar', 'strings', 'arpeggiator']) {
+  for (const name of ['drums', 'bass', 'piano', 'guitar', 'strings', 'arpeggiator', 'synth arp']) {
     const session = new StudioSession();
-    session.state.playing = false;
+    assert.equal(session.state.playing, false);
+    assert.deepEqual(session.state.tracks, {});
     const bridge = new AgyBridge(session);
     const micEntry = session.beginMicPrompt();
     const reply = await bridge.sendVoicePrompt('Add ' + name + '.', {
@@ -17,10 +18,28 @@ it('first instrument starts one audible part and the next command layers another
     assert.equal(session.state.playing, true);
     const parts = Object.values(session.state.tracks);
     assert.equal(parts.length, 1);
+    const expected = { piano: 'grand_piano', bass: 'upright_bass', strings: 'studio_strings', guitar: 'nylon_guitar' };
+    if (expected[name]) assert.equal(parts[0].inst, expected[name]);
     assert(parts[0].notes.length > 0);
     assert.equal(session.takes.size, 0);
     await bridge.sendVoicePrompt(name === 'bass' ? 'Add drums' : 'Add a bassline', {quickVoice: true});
     assert.equal(Object.keys(session.state.tracks).length, 2);
+    assert.equal(session.state.tracks.bass.inst, 'upright_bass');
+  }
+});
+
+it('restores saved work stopped and respects a new explicit bass choice', () => {
+  for (const [phrase, patch] of [['Upright bass', 'upright_bass'], ['Add a synth bass', 'synth_bass']]) {
+    const old = new StudioSession();
+    old.ensureTrack('keys', { role: 'harmony', inst: 'grand_piano' });
+    old.sessionControl({ playing: true });
+    const studio = new StudioSession();
+    assert(studio.importProjectJson(old.exportProjectJson(), { recordHistory: false }).ok);
+    assert.equal(studio.state.playing, false);
+    assert.deepEqual(studio.state.tracks, old.state.tracks);
+    assert(studio.startInstrument(phrase, studio.getSnapshot().editRevision).ok);
+    assert.equal(studio.state.tracks.bass.inst, patch);
+    assert.deepEqual(studio.findTake('Take 1').state.tracks, old.state.tracks);
   }
 });
 

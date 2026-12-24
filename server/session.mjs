@@ -149,7 +149,7 @@ export class StudioSession extends EventEmitter {
       swing: 0.16,
       humanize: 0.35,
       drumFill: true,
-      playing: true,
+      playing: false,
       playMode: 'loop', // 'loop' | 'arrangement'
       activeSection: 'Main',
       arrangementIndex: -1,
@@ -484,7 +484,7 @@ export class StudioSession extends EventEmitter {
       this.sessionControl({ playing: true });
       return { ok: true, response: 'Resumed project.' };
     }
-    const choice = /^(?:please )?(?:(?:add|play|give me|bring in|start with|start off with) )?(?:a |an |the |some )?(drums?|drum beat|beat|bass|bass ?line|piano|grand piano|chords|strings|guitar|acoustic guitar|organ|arp|arpeggiator)$/.exec(command)?.[1];
+    const choice = /^(?:please )?(?:(?:add|play|give me|bring in|start with|start off with) )?(?:a |an |the |some )?(drums?|drum beat|beat|(?:(?:upright|double|acoustic|synth) )?bass(?: ?line)?|piano|grand piano|chords|strings|guitar|acoustic guitar|nylon guitar|organ|(?:synth )?arp(?:eggiator)?)$/.exec(command)?.[1];
     if (!choice) return { ok: false, error: 'Name one instrument to start, or choose a button.' };
 
     // Build in isolation. Only commit a successful choice, as one undo step.
@@ -494,11 +494,11 @@ export class StudioSession extends EventEmitter {
     }
     const electronic = ['techno', 'house', 'hip-hop'].includes(fresh.state.style);
     if (/drum|beat/.test(choice)) fresh.generateDrums({ drumKit: electronic ? '909' : 'acoustic_disco' });
-    else if (choice.startsWith('bass')) fresh.generateBassline({ instrument: electronic ? 'synth_bass' : 'disco_bass' });
-    else if (choice.startsWith('arp')) fresh.generateArp();
+    else if (choice.includes('bass')) fresh.generateBassline({ instrument: choice.startsWith('synth') ? 'synth_bass' : 'upright_bass' });
+    else if (choice.includes('arp')) fresh.generateArp();
     else if (choice.includes('guitar')) fresh.generateHarmony({ track: 'guitar', instrument: 'nylon_guitar' });
-    else if (choice === 'strings') fresh.generateHarmony({ track: 'strings', instrument: 'disco_strings' });
-    else if (choice.includes('piano')) fresh.generateHarmony({ track: 'piano', instrument: 'disco_piano' });
+    else if (choice === 'strings') fresh.generateHarmony({ track: 'strings', instrument: 'studio_strings' });
+    else if (choice.includes('piano')) fresh.generateHarmony({ track: 'piano', instrument: 'grand_piano' });
     else fresh.generateHarmony({ instrument: choice === 'organ' ? 'organ' : 'disco_piano' });
 
     const saved = hasProject ? this.saveTake({ description: 'Before starting with ' + choice }).take : null;

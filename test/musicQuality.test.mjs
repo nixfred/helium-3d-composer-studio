@@ -64,6 +64,7 @@ describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, 
     const session = new StudioSession();
     const sequence = ['Verse', 'Verse', 'Chorus', 'Verse', 'Outro'];
     session.setArrangement({ sequence });
+    session.sessionControl({ playing: true });
     const history = session.undoStack.length;
     const engine = new StudioAudioEngine({
       onSectionAdvance(name, arrangementIndex) {

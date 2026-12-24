@@ -55,13 +55,9 @@ const MIME_TYPES = {
 
 const session = new StudioSession();
 session.enableAutoSave(AUTOSAVE_FILE);
-if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE) {
-  if (fs.existsSync(AUTOSAVE_FILE)) {
-    session.restoreAutoSave(AUTOSAVE_FILE);
-  }
+if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE && fs.existsSync(AUTOSAVE_FILE)) {
+  session.restoreAutoSave(AUTOSAVE_FILE);
 }
-// Opening a page or enabling the microphone must never start a saved song.
-session.state.playing = false;
 const agyBridge = new AgyBridge(session, {
   cwd: ROOT_DIR,
   model: DEFAULT_MODEL,
