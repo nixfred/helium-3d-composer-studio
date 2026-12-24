@@ -497,6 +497,12 @@ export class AgyBridge {
     if (/^add (?:an? )?(?:sparkling )?(?:arp|arpeggiator|arpeggiator type thing, sparkling on top of everything)$/.test(command)) {
       return edit(() => this.session.generateArp({}), 'Arpeggiator added.');
     }
+    if (/^(?:arrange (?:this|the) loop|build (?:a |the )?song|turn (?:this|it|this loop) into a song|make (?:this )?a song)$/.test(command)) {
+      return edit(() => this.session.setArrangement({ fromLoop: true }), 'Playing Intro, Build, Breakdown, Drop and Outro.');
+    }
+    if (/^(?:loop (?:it|this|the beat)|back to (?:the )?loop|loop mode)$/.test(command)) {
+      return edit(() => this.session.switchSection({ playMode: 'loop' }), 'Loop mode.');
+    }
     if (/^clean (?:up )?(?:the )?mix$/.test(command)) return edit(() => this.session.cleanMix(), 'Clean mix applied.');
     if (command === 'undo' || command === 'redo') return edit(() => this.session[command](), command);
     const mute = /^(unmute|mute) (?:the )?(drums|bass|bass ?line|chords|harmony|vocals|arp|arpeggiator)$/.exec(command);

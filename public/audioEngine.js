@@ -73,6 +73,15 @@ function createWorkerTicker(intervalMs, onTick) {
   };
 }
 
+// Separate automation preserves user faders, solos and live edits.
+const sectionLevels = {
+  Intro:     { drums: [0.38, 0.76], bass: [0.1, 0.38],   other: [0.52, 0.84] },
+  Build:     { drums: [0.76, 1],    bass: [0.38, 0.9],   other: [0.84, 1] },
+  Breakdown: { drums: [0.08, 0.3],  bass: [0.12, 0.18],  other: [0.9, 0.62] },
+  Drop:      { drums: [1, 1],       bass: [1, 1],        other: [1, 1] },
+  Outro:     { drums: [0.92, 0],    bass: [0.84, 0],    other: [1, 0.08] },
+};
+
 function hashArrangementSignature(st) {
   if (!st) return '';
   const trackSigs = Object.entries(st.tracks || {})
@@ -84,10 +93,17 @@ function hashArrangementSignature(st) {
     })
     .join('|');
   const prog = (st.progression || []).map((p) => `${p.chord}:${p.bars}`).join(',');
-  return `${st.bpm}|${st.bars}|${st.style}|${st.voicing}|${st.activeSection}|${prog}|${trackSigs}`;
+  const section = st.sections?.[st.activeSection]?.fromLoop ? '' : st.activeSection;
+  return `${st.bpm}|${st.bars}|${st.style}|${st.voicing}|${section}|${prog}|${trackSigs}`;
 }
 
 export class StudioAudioEngine {
+  static loopSong(state) {
+    if (state?.playMode !== 'arrangement' || !state.arrangement?.length) return [];
+    return state.arrangement.every(name => state.sections?.[name]?.fromLoop === true &&
+      Object.hasOwn(sectionLevels, name)) ? state.arrangement : [];
+  }
+
   constructor({ onNoteTriggered, onQuantizeState, onSectionAdvance, onBarTick } = {}) {
     this.ctx = null;
     this.masterGain = null;
@@ -411,6 +427,16 @@ export class StudioAudioEngine {
       (t) => (t.notes && t.notes.length > 0) || t.role === 'vocals',
     );
     const arrangementChanged = hashArrangementSignature(this.state) !== hashArrangementSignature(newState);
+    const wasSong = StudioAudioEngine.loopSong(this.state).length > 0;
+    const isSong = StudioAudioEngine.loopSong(newState).length > 0;
+    if (wasSong !== isSong || this.state.activeSection !== newState.activeSection) this.nextSongSection = null;
+    if (isSong && !wasSong) this.currentStep = 0;
+    if (wasSong && !isSong && this.ctx) {
+      for (const { sectionGain } of this.trackBusses.values()) {
+        sectionGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        sectionGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.015);
+      }
+    }
 
     // Always apply transport, visuals, and live mixer/FX parameters immediately (zero lag!)
     this.state.playing = newState.playing;
@@ -439,6 +465,7 @@ export class StudioAudioEngine {
 
     const shouldQuantize =
       arrangementChanged &&
+      wasSong === isSong &&
       hadActiveTracks &&
       this.state.playing &&
       this.ctx &&
@@ -499,6 +526,9 @@ export class StudioAudioEngine {
     if (!this.ctx || typeof this.ctx.createGain !== 'function') return null;
     const key = track.name || 'default';
     let bus = this.trackBusses.get(key);
+    // The offline mixer is a frozen snapshot. Don't requeue the same ten
+    // automation events for every note, especially while rendering in batches.
+    if (bus && typeof this.ctx.startRendering === 'function') return bus;
     if (!bus) {
       const ctx = this.ctx;
       const input = ctx.createGain();
@@ -601,7 +631,9 @@ export class StudioAudioEngine {
       chorusWet.connect(sidechainGain);
       stereo.connect(sidechainGain);
 
-      sidechainGain.connect(gainNode);
+      const sectionGain = ctx.createGain();
+      sidechainGain.connect(sectionGain);
+      sectionGain.connect(gainNode);
       if (panner) {
         gainNode.connect(panner);
         panner.connect(this.mixInput);
@@ -623,6 +655,7 @@ export class StudioAudioEngine {
         chorusWet,
         width,
         sidechainGain,
+        sectionGain,
         gainNode,
         panner,
         revSend,
@@ -767,6 +800,18 @@ export class StudioAudioEngine {
     this.isRunning = false;
   }
 
+  _scheduleSectionStep(name, step, total, time) {
+    const levels = sectionLevels[name];
+    if (!levels) return;
+    const fraction = step / Math.max(1, total - 1);
+    for (const { sectionGain, role } of this.trackBusses.values()) {
+      const [start, end] = Object.hasOwn(levels, role) ? levels[role] : levels.other;
+      const value = start + fraction * (end - start);
+      if (time === 0) sectionGain.gain.setValueAtTime(value, time);
+      else sectionGain.gain.setTargetAtTime(value, time, 0.012);
+    }
+  }
+
   _schedulerTick() {
     if (!this.ctx || !this.state || !this.state.playing) return;
 
@@ -810,6 +855,12 @@ export class StudioAudioEngine {
         }, startDelayMs);
       }
 
+      // Lookahead can cross a boundary before the WebSocket reply arrives.
+      if (StudioAudioEngine.loopSong(this.state).length) {
+        const name = this.nextSongSection || this.state.activeSection;
+        this._scheduleSectionStep(name, stepIndex, totalSteps, this.nextStepTime);
+      }
+
       // Schedule vocal AudioBuffer loop on bar 1 (#10)
       if (stepIndex === 0 && this.vocalBuffer && this.state.tracks?.vocals) {
         this._scheduleVocalLoop(this.nextStepTime);
@@ -840,6 +891,7 @@ export class StudioAudioEngine {
           ? arrangementIndex
           : arrangement.indexOf(activeSection);
         const nextIndex = (idx + 1) % arrangement.length;
+        if (StudioAudioEngine.loopSong(this.state).length) this.nextSongSection = arrangement[nextIndex];
         this.onSectionAdvance(arrangement[nextIndex], nextIndex);
       }
       this.currentStep = nextStep;

@@ -1082,6 +1082,9 @@ function renderSessionHeader() {
     modelSelect.value = state.agyStatus.model;
   }
 
+  if (state.playMode === 'arrangement' && state.sections?.[state.activeSection]?.fromLoop) {
+    sessionBadge.textContent += ' · ' + state.activeSection;
+  }
   const headerObj = {
     session: state.session,
     bpm: state.bpm,

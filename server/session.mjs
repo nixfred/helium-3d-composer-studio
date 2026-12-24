@@ -1188,6 +1188,8 @@ export class StudioSession extends EventEmitter {
     this.state.arrangementIndex = Number.isInteger(index) && this.state.arrangement[index] === section.name
       ? index
       : this.state.arrangement.indexOf(section.name);
+    // A loop arrangement only automates the mix. Preserve live edits and recorded parts.
+    if (section.fromLoop === true) return;
     this.state.bars = section.bars;
     this.state.window = `${section.bars} bars (${section.bars * 4} beats)`;
     if (section.style) this.state.style = section.style;
@@ -1336,8 +1338,27 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  setArrangement({ sequence = [], playMode } = {}) {
-    this.pushHistory('Set arrangement');
+  setArrangement({ sequence = [], playMode, fromLoop = false } = {}) {
+    if (fromLoop === true) {
+      const parts = Object.values(this.state.tracks);
+      const solo = parts.some(t => t.solo);
+      if (!parts.some(t => !t.muted && (!solo || t.solo) && (t.gain ?? 1) > 0 && (t.notes?.length || t.vocalMeta))) {
+        return { ok: false, error: 'Add or unmute an instrument first.' };
+      }
+      if (Object.values(this.state.sections).some(s => s.fromLoop !== true)) {
+        return { ok: false, error: 'This project has custom sections. Use Song to play them.' };
+      }
+      sequence = ['Intro', 'Build', 'Breakdown', 'Drop', 'Outro'];
+      playMode = 'arrangement';
+      this.pushHistory('Arrange loop');
+      this.state.sections = Object.fromEntries(sequence.map(name => [
+        name, { name, bars: this.state.bars, progression: [], fromLoop: true },
+      ]));
+      this.state.activeSection = sequence[0];
+      this.state.playing = true;
+    } else {
+      this.pushHistory('Set arrangement');
+    }
     const resolved = [];
     for (const item of sequence || []) {
       const key = this._findSectionKey(item);

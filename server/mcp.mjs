@@ -495,13 +495,17 @@ export const DAW_TOOLS = [
           items: { type: 'string' },
           description: 'Ordered section names to play through automatically.',
         },
+        fromLoop: {
+          type: 'boolean',
+          description: 'Arrange the current loop with five mix variations, preserving all notes and faders.',
+        },
         playMode: {
           type: 'string',
           enum: ['loop', 'arrangement'],
           description: 'Play full arrangement sequence or loop active section.',
         },
       },
-      required: ['sequence'],
+      anyOf: [{ required: ['sequence'] }, { required: ['fromLoop'], properties: { fromLoop: { const: true } } }],
       additionalProperties: false,
     },
   },

@@ -41,6 +41,8 @@ Click **Perform** or choose **Continue Offline** during setup. The transport and
 
 The dry microphone take stays in the recording tab. WAV mix and stem exports include the selected processing. Save the audio before reloading, changing projects or replacing the take. Project files and undo history keep settings, not recorded audio.
 
+Say **“Build a song”** or click **Build song** in Studio to play a five-section mix of your loop. Intro, Build, Breakdown, Drop and Outro each last one loop. The mix changes over time while your notes, mute, solo and fader settings stay intact. **Loop** or **“Back to the loop”** returns to the original mix. Stereo WAV and stems include all five sections in Song mode. MIDI keeps your original notes. Custom sections are protected.
+
 ## Prerequisites
 
 - **Node.js 20+**
