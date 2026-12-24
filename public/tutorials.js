@@ -340,7 +340,7 @@ export class StudioTutorials {
 
     this.backBtn?.addEventListener('click', () => {
       this.activeSongId = null;
-      this.render();
+      this.toggle(true);
     });
     this.closeBtn?.addEventListener('click', () => this.toggle(false));
   }
@@ -374,18 +374,13 @@ export class StudioTutorials {
     return this.isOpen;
   }
 
-  selectSong(songId, { startAt = 0 } = {}) {
+  selectSong(songId) {
     const song = TUTORIAL_SONGS.find((s) => s.id === songId);
     if (!song) return;
+    if (this.onClearSession(song) === false) return;
     this.activeSongId = song.id;
-    const completed = this._getCompletedSet(song.id);
-    if (startAt !== null) {
-      // Jump to first incomplete step if resuming, else step 0
-      const firstIncomplete = song.steps.findIndex((_, i) => !completed.has(i));
-      this.stepIndex = firstIncomplete >= 0 ? firstIncomplete : startAt;
-    } else {
-      this.stepIndex = 0;
-    }
+    // Retain completion badges without skipping the opening instruction.
+    this.stepIndex = 0;
     this.render();
   }
 
@@ -498,16 +493,16 @@ export class StudioTutorials {
     });
 
     this.bodyEl.querySelector('#tut-fresh-btn')?.addEventListener('click', () => {
+      if (this.onClearSession(song) === false) return;
       this._resetSongProgress(song.id);
       this.stepIndex = 0;
-      this.onClearSession();
-      this.onFeedback(`Cleared session — ready to build ${song.title} from Step 1.`);
+      this.onFeedback(`${song.title} is ready. Send the first prompt to begin.`);
       this.render();
     });
 
     this.bodyEl.querySelector('#tut-send-btn')?.addEventListener('click', async () => {
+      if (await this.onSendPrompt(step.prompt) === false || this.activeSongId !== song.id) return;
       this._markStepDone(song.id, idx);
-      await this.onSendPrompt(step.prompt);
       if (idx < total - 1) {
         this.stepIndex = idx + 1;
       }
@@ -542,7 +537,7 @@ export class StudioTutorials {
       } else {
         this._markStepDone(song.id, idx);
         this.activeSongId = null;
-        this.render();
+        this.toggle(true);
       }
     });
   }

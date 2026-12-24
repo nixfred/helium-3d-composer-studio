@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { isNonverbalTranscript } from '../public/ears.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -201,7 +202,7 @@ export function cleanTranscriptOutput(rawText) {
     .replace(/\((?:music|background music|silence|gasping|laughing|applause|inaudible|no speech detected)\)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!cleaned || HALLUCINATION_ONLY_RE.test(cleaned)) return '';
+  if (isNonverbalTranscript(cleaned) || HALLUCINATION_ONLY_RE.test(cleaned)) return '';
   return cleaned;
 }
 

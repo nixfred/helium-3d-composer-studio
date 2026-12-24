@@ -3,7 +3,7 @@ import { initPerformance } from './performance.js';
 import { StudioAudioEngine } from './audioEngine.js';
 import { recordingBank } from './sampleBank.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
-import { StudioEars, canUseLocalVoice } from './ears.js';
+import { StudioEars, canUseLocalVoice, isNonverbalTranscript } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
 import { StudioTutorials } from './tutorials.js';
 import {
@@ -13,8 +13,9 @@ import {
 } from './wavExporter.js';
 
 const canvas = document.getElementById('scene-canvas');
-const audioUnlockBtn = document.getElementById('audio-unlock-btn');
 const sessionBadge = document.getElementById('session-badge');
+const tempoSlider = document.getElementById('tempo-slider');
+const tempoReadout = document.getElementById('tempo-readout');
 const sessionMeta = document.getElementById('session-meta');
 const jsonLog = document.getElementById('json-log');
 const jsonPanel = document.getElementById('json-panel');
@@ -241,7 +242,7 @@ const voiceUi = {
 function scheduleVoiceIdleHide(delayMs = 10000) {
   clearTimeout(voiceUi.hideTimer);
   voiceUi.hideTimer = setTimeout(() => {
-    if (!ears.speechActive && !voiceUi.uploading && !voiceUi.transcribing && !voiceUi.composing && !state?.agyStatus?.thinking) {
+    if (!voiceUi.speaking && !voiceUi.uploading && !voiceUi.transcribing && !voiceUi.composing && !state?.agyStatus?.thinking) {
       voiceUi.heard = '';
       voiceUi.outcome = '';
       voiceUi.outcomeKind = '';
@@ -321,14 +322,14 @@ function renderVoiceBar() {
 
   // Transcript / guidance text
   let heardText = hold ? 'Release Space when finished speaking' : voiceUi.heard;
-  if (!hold && busyTranscribing) {
-    heardText = voiceUi.lastTranscript ? `Last heard “${voiceUi.lastTranscript}”` : 'Listening for words…';
+  if (!hold && active && voiceUi.speaking) {
+    heardText = 'Pause to send or press Enter now';
+  } else if (!hold && busyTranscribing) {
+    heardText = 'Listening for words…';
   } else if (!heardText && active && !voiceUi.outcome) {
     heardText = voiceUi.deadMic
       ? 'Check your selected microphone or OS input mute.'
-      : voiceUi.speaking
-        ? 'Pause to send or press Enter now'
-        : 'Speak a command (or hold Space for uninterrupted Push-to-Talk)';
+      : 'Speak a command or hold Space for push-to-talk';
   }
   if (voiceHeard.textContent !== heardText) {
     voiceHeard.textContent = heardText;
@@ -390,6 +391,7 @@ function displayVoiceStatus(speaking, pending, meter = null) {
   }
   if (speaking && ears.speechActive) {
     clearTimeout(voiceUi.hideTimer);
+    voiceUi.heard = '';
     voiceUi.outcome = '';
     voiceUi.outcomeKind = '';
     voiceUi.canUndo = false;
@@ -398,25 +400,27 @@ function displayVoiceStatus(speaking, pending, meter = null) {
   renderVoiceBar();
 }
 
-function displayTranscript(text) {
-  if (!text) return;
-  const noise = /^(?:\([^()]+\)\s*)+$/.test(text);
-  clearTimeout(voiceUi.hideTimer);
-  if (noise) {
-    voiceUi.heard = 'No words detected — try speaking closer or switching mic.';
-    voiceUi.outcome = '';
-    voiceUi.outcomeKind = 'warn';
-    voiceUi.showMicPick = true;
-  } else {
-    voiceUi.heard = `“${text}”`;
-    voiceUi.lastTranscript = text;
-    voiceUi.showMicPick = false;
-  }
+// A microphone result arrives over both the event stream and HTTP. Keep
+// the last real command available for correction across either delivery.
+function ignoreMicResult() {
+  voiceUi.transcribing = false;
+  voiceUi.composing = false;
+  voiceUi.heard = '';
+  voiceUi.outcome = '';
+  voiceUi.outcomeKind = '';
+  voiceUi.showMicPick = false;
   renderVoiceBar();
+  updateStatusPill();
+}
+
+function isQuietEntry(entry) {
+  return entry.status === 'No words detected' ||
+    (entry.transcript && entry.status !== 'Failed' && isNonverbalTranscript(entry.transcript));
 }
 
 function syncVoiceBarFromStreamEntry(entry) {
   if (!entry || entry.event !== 'voice.prompt') return;
+  if (isQuietEntry(entry)) return ignoreMicResult();
   clearTimeout(voiceUi.hideTimer);
   if (!entry.status) {
     if (entry.transcript) {
@@ -471,15 +475,6 @@ function syncVoiceBarFromStreamEntry(entry) {
     voiceUi.canUndo = true;
     voiceUi.showMicPick = false;
     scheduleVoiceIdleHide(10000);
-  } else if (entry.status === 'No words detected') {
-    voiceUi.transcribing = false;
-    voiceUi.composing = false;
-    voiceUi.heard = 'No words detected — speak closer or check mic settings.';
-    voiceUi.outcome = 'No speech';
-    voiceUi.outcomeKind = 'warn';
-    voiceUi.canUndo = false;
-    voiceUi.showMicPick = true;
-    scheduleVoiceIdleHide(9000);
   } else if (entry.status === 'No action') {
     voiceUi.transcribing = false;
     voiceUi.composing = false;
@@ -557,10 +552,145 @@ function pulseTrackCard(trackName) {
   );
 }
 
-let setupDismissed = false;
 let liveToolSteps = [];
 
 let state = null;
+let choosingInstrument = true;
+let sessionGeneration = 0;
+let resetting = false;
+let openingRequest = false;
+let legacyPart = null;
+const starter = document.getElementById('starter');
+const resumeProject = document.getElementById('resume-project');
+const starterSaved = document.getElementById('starter-saved');
+const starterHint = document.getElementById('starter-hint');
+const hintText = starterHint.innerHTML;
+const firstPlaceholder = promptInput.placeholder;
+
+function syncPlayback() {
+  if (!state) return;
+  const count = Object.keys(state.tracks || {}).length;
+  starterSaved.hidden = resetting || !count;
+  promptInput.placeholder = tutorials.isOpen && tutorials.activeSongId ? 'Say or send the tutorial prompt'
+    : choosingInstrument ? firstPlaceholder : 'Type a request, e.g. “Add guitar”';
+  resumeProject.textContent = 'Resume ' + state.style + ' · ' + state.bpm + ' BPM';
+  document.body.classList.toggle('choosing-instrument', choosingInstrument);
+  // A second tab may have a song running. Never pause that client or let
+  // its song leak into a new tab on the first click or mic permission.
+  audio.updateState(choosingInstrument ? { ...state, playing: false, tracks: {} } : state);
+  renderSessionHeader();
+}
+
+function enterProject() {
+  if (resetting) return;
+  choosingInstrument = false;
+  openingRequest = false;
+  syncPlayback();
+}
+
+function quietStudio() {
+  sessionGeneration++;
+  openingRequest = false;
+  legacyPart = null;
+  choosingInstrument = true;
+  cancelVocalCountIn();
+  ears.stopSpeech(false);
+  ears.stopHum(false);
+  ears.stopVocalCapture(false);
+  audio.silence();
+  audioUnlocked = false;
+  clearTimeout(replyTimer);
+  clearTimeout(voiceUi.hideTimer);
+  Object.assign(voiceUi, {
+    lastTranscript: '', heard: '', outcome: '', outcomeKind: '', canUndo: false,
+    speaking: false, composing: false, transcribing: false, showMicPick: false,
+  });
+  liveToolSteps = [];
+  renderVoiceBar();
+  btnHum.classList.remove('hum-live');
+  btnHum.textContent = '🎵 Hum';
+  interimCaption.textContent = '';
+  promptInput.value = '';
+  starterHint.innerHTML = hintText;
+  performanceStudio.enable(false);
+  drawer.toggle(false);
+  syncMicControls();
+  syncPlayback();
+}
+
+function startOver(lesson = null) {
+  quietStudio();
+  if (!state || ws?.readyState !== WebSocket.OPEN) {
+    interimCaption.textContent = 'Audio stopped. Reconnect before starting over.';
+    return false;
+  }
+  if (resetting) return false;
+  return clearForStart(lesson);
+}
+
+function clearForStart(lesson) {
+  const populated = Object.keys(state.tracks).length || Object.keys(state.sections || {}).length;
+  if (!populated && !lesson && !legacyPart) {
+    if (state.playing) sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: false } });
+    return true;
+  }
+  resetting = true;
+  starterSaved.hidden = true;
+  if (populated) {
+    sendWs({ type: 'direct_tool', tool: 'session_save_take',
+      args: { description: lesson ? 'Before tutorial: ' + lesson.title : 'Before Start Over' } });
+  }
+  sendWs({ type: 'direct_tool', tool: 'session_control',
+    args: { clearAll: true, playing: false, ...(lesson ? { bpm: lesson.bpm, key: lesson.key } : {}) } });
+  return true;
+}
+
+// Older sessions can keep their in-memory undo stacks when the browser is
+// updated. Wait for the empty snapshot before unmuting their first choice.
+function startLegacyPart(name) {
+  if (name === 'resume') {
+    enterProject();
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
+    return;
+  }
+  const parts = {
+    drums: ['compose_generate_drums', { drumKit: 'acoustic_disco' }],
+    bass: ['compose_generate_bassline', { instrument: 'upright_bass' }],
+    piano: ['compose_generate_harmony', { track: 'piano', instrument: 'grand_piano' }],
+    guitar: ['compose_generate_harmony', { track: 'guitar', instrument: 'nylon_guitar' }],
+    strings: ['compose_generate_harmony', { track: 'strings', instrument: 'studio_strings' }],
+    arpeggiator: ['compose_generate_arp', {}],
+  };
+  legacyPart = parts[name];
+  if (!legacyPart) return;
+  clearForStart();
+}
+
+starter.addEventListener('click', async (e) => {
+  const button = e.target.closest('button');
+  if (!button || !choosingInstrument || resetting || starter.hasAttribute('aria-busy')) return;
+  if (!state || ws?.readyState !== WebSocket.OPEN) {
+    starterHint.textContent = 'Waiting for the studio to connect. Try again in a moment.';
+    return;
+  }
+  const revision = state.editRevision;
+  const generation = sessionGeneration;
+  starter.setAttribute('aria-busy', 'true');
+  starterHint.textContent = 'Loading instruments…';
+  try {
+    await ensureAudioUnlocked();
+    if (!choosingInstrument || generation !== sessionGeneration) return;
+    if (ws?.readyState !== WebSocket.OPEN) throw new Error('Studio disconnected. Try again once connected.');
+    const transcript = button === resumeProject ? 'Resume project' : 'Add ' + button.dataset.first;
+    if (revision == null) startLegacyPart(button === resumeProject ? 'resume' : button.dataset.first);
+    else sendWs({ type: 'voice_prompt', transcript, source: 'starter', openingRevision: revision });
+    starterHint.innerHTML = hintText;
+  } catch (error) {
+    starterHint.textContent = error.message;
+  } finally {
+    starter.removeAttribute('aria-busy');
+  }
+});
 let audioUnlocked = false;
 const bootTime = performance.now();
 
@@ -580,11 +710,24 @@ try {
 }
 const tutorials = new StudioTutorials(tutorialPanelEl, {
   onToggle: (open) => {
+    document.body.classList.toggle('tutorial-open', open);
+    if (open) {
+      tutorials.activeSongId = null;
+      quietStudio();
+      if (state?.playing) sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: false } });
+    }
+    syncPlayback();
     btnTutorial?.classList.toggle('active', open);
     btnTutorial?.setAttribute('aria-expanded', String(open));
   },
   onSendPrompt: async (prompt) => {
+    if (resetting || ws?.readyState !== WebSocket.OPEN) {
+      interimCaption.textContent = 'Wait for the studio to be ready, then send the prompt.';
+      return false;
+    }
+    const generation = sessionGeneration;
     await ensureAudioUnlocked();
+    if (generation !== sessionGeneration || ws?.readyState !== WebSocket.OPEN) return false;
     clearTimeout(voiceUi.hideTimer);
     voiceUi.heard = `“${prompt}”`;
     voiceUi.lastTranscript = prompt;
@@ -595,10 +738,7 @@ const tutorials = new StudioTutorials(tutorialPanelEl, {
     renderVoiceBar();
     sendWs({ type: 'voice_prompt', transcript: prompt, source: 'tutorial' });
   },
-  onClearSession: () => {
-    cancelVocalCountIn();
-    sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true } });
-  },
+  onClearSession: startOver,
   onFeedback: (text) => {
     clearTimeout(replyTimer);
     interimCaption.textContent = text;
@@ -660,21 +800,16 @@ audio.onSampleError = (message) => {
 
 async function ensureAudioUnlocked() {
   if (!audioUnlocked) {
+    const generation = sessionGeneration;
     await audio.init();
+    if (generation !== sessionGeneration) return;
     audioUnlocked = true;
-    audioUnlockBtn.classList.add('hidden');
-    if (state) audio.updateState(state);
+    if (state) syncPlayback();
     refreshMidiOutputs();
   } else if (audio.ctx?.state === 'suspended') {
     await audio.ctx.resume();
   }
 }
-
-// Removing the banner on pointerdown moves the controls before pointerup,
-// so the first click never reaches the button that was pressed.
-document.addEventListener('click', () => {
-  ensureAudioUnlocked().catch(() => {});
-}, { once: true, capture: true });
 
 async function refreshMidiOutputs() {
   const choice = () => audio.selectedMidiOutput ? 'midi:' + audio.selectedMidiOutput.id : audio.acoustic ? 'acoustic' : 'patches';
@@ -704,11 +839,15 @@ midiSelect.addEventListener('change', () => {
 
 let replyTimer;
 function showCommandReply(data) {
+  if (choosingInstrument && openingRequest && (data?.started || (data?.status === 'Applied' && data.started !== false))) enterProject();
   const response = String(data?.response || '').trim();
-  const transcript = String(data?.transcript || '').trim();
-  // Local transcription can return only sound labels instead of spoken words.
-  const noSpeech = /^(?:\([^()]+\)\s*)+$/.test(transcript)
-    || /^Transcript:\s*"\(no speech detected\)"/i.test(response);
+  const transcript = String(data?.transcript || response.match(/Transcript:\s*"([^"]*)"/i)?.[1] || '').trim();
+  if (isQuietEntry({ ...data, transcript }) || (!transcript && data?.filtered)) return ignoreMicResult();
+  if (transcript) {
+    voiceUi.heard = `“${transcript}”`;
+    voiceUi.lastTranscript = transcript;
+    voiceUi.showMicPick = false;
+  }
   voiceUi.transcribing = false;
   voiceUi.composing = false;
   clearTimeout(replyTimer);
@@ -718,12 +857,6 @@ function showCommandReply(data) {
     caption = 'Helium heard your request, but live DAW tool access isn’t enabled yet — open ⚙ Setup for details.';
     voiceUi.outcome = 'Tool access off (see Setup)';
     voiceUi.outcomeKind = 'warn';
-  } else if (noSpeech) {
-    caption = '';
-    voiceUi.heard = 'No words detected — speak closer or switch mic.';
-    voiceUi.outcome = 'No speech';
-    voiceUi.outcomeKind = 'warn';
-    voiceUi.showMicPick = true;
   } else if (data?.filtered) {
     caption = '';
     if (transcript) voiceUi.heard = `“${transcript}”`;
@@ -766,6 +899,7 @@ function connectWs() {
 
     if (msg.type === 'state') {
       if (typeof msg.quickVoice === 'boolean') ears.quickVoice = msg.quickVoice;
+      if (msg.preserveHumTiming) preserveHumTiming = true;
       // Apply the studio default once, without replacing a browser preference
       // or switching an active mic when the socket reconnects.
       if (!state && !micModeChosen && Object.hasOwn(MIC_MODE_PILL, msg.defaultMicMode)) {
@@ -773,10 +907,18 @@ function connectWs() {
       }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
-      audio.updateState(state);
+      if (resetting && !state.playing && !Object.keys(state.tracks).length) {
+        resetting = false;
+        if (legacyPart) {
+          const [tool, args] = legacyPart;
+          legacyPart = null;
+          enterProject();
+          sendWs({ type: 'direct_tool', tool, args });
+        }
+      }
+      syncPlayback();
       visualizer?.updateVisualState(state.visuals);
       syncVisualsPanel(state.visuals);
-      renderSessionHeader();
       renderHistoryControls();
       renderTracks();
       drawer.updateState(state);
@@ -819,8 +961,12 @@ function connectWs() {
   };
 
   ws.onclose = () => {
+    resetting = false;
+    legacyPart = null;
     cancelVocalCountIn();
     ears.stopSpeech(false);
+    tempoEditing = false;
+    tempoSlider.disabled = true;
     statusDot.className = 'status-dot';
     statusText.textContent = 'Reconnecting to studio server…';
     setTimeout(connectWs, 1500);
@@ -829,7 +975,25 @@ function connectWs() {
 
 const performanceStudio = initPerformance(audio, sendWs, () => state, updateStatusPill);
 function sendWs(payload) {
-  if (payload.type === 'voice_prompt') payload.performance = performanceStudio.enabled;
+  if (payload.tool === 'transcribe_vocal_melody' && choosingInstrument) enterProject();
+  if (payload.type === 'voice_prompt') {
+    payload.performance = performanceStudio.enabled;
+    if (choosingInstrument && !payload.humNotes && payload.source !== 'tutorial' && !tutorials.isOpen) {
+      if (state && state.editRevision == null) {
+        const choice = payload.transcript.toLowerCase().trim().replace(/[.!?,]+$/, '')
+          .replace(/^(?:please )?(?:add|play|start with|bring in) (?:an? |the |some )?/, '')
+          .replace(/^(?:upright|acoustic|nylon|grand) /, '');
+        const part = { drum: 'drums', beat: 'drums', arp: 'arpeggiator', 'resume project': 'resume' }[choice] || choice;
+        if (['drums', 'bass', 'piano', 'guitar', 'strings', 'arpeggiator', 'resume'].includes(part)) {
+          voiceUi.composing = false;
+          renderVoiceBar();
+          return startLegacyPart(part);
+        }
+      }
+      openingRequest = true;
+      payload.openingRevision ??= state?.editRevision;
+    } else if (choosingInstrument) enterProject();
+  }
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
   }
@@ -850,12 +1014,69 @@ function formatJsonHtml(obj) {
     .replace(/: (-?\d+(\.\d+)?)/g, ': <span class="n">$1</span>');
 }
 
+let tempoEditing = false;
+let tempoSaving = false;
+
+function displayTempo(bpm) {
+  tempoSlider.value = String(bpm);
+  tempoReadout.value = tempoSlider.value + ' BPM';
+  tempoSlider.setAttribute('aria-valuetext', tempoReadout.value);
+}
+
+// Preview the number locally. A drag commits once, so Undo returns to
+// the starting tempo instead of walking through every pixel on the way.
+tempoSlider.addEventListener('input', () => {
+  tempoEditing = true;
+  displayTempo(tempoSlider.valueAsNumber);
+});
+tempoSlider.addEventListener('pointercancel', () => {
+  tempoEditing = false;
+  if (state) displayTempo(state.bpm);
+});
+tempoSlider.addEventListener('change', async () => {
+  tempoEditing = false;
+  const bpm = tempoSlider.valueAsNumber;
+  if (!state || tempoSaving || bpm === state.bpm) return;
+  if (ws?.readyState !== WebSocket.OPEN) return displayTempo(state.bpm);
+  if (state.tempoKeepsNotes || !Object.keys(state.tracks).length) {
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { bpm } });
+    return;
+  }
+  // Older running servers regenerate edited parts on a tempo command.
+  // Use their undoable project restore until the next server upgrade.
+  const before = state;
+  tempoSaving = tempoSlider.disabled = true;
+  try {
+    const response = await fetch('/api/session/export', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Cannot read the current project.');
+    const project = await response.json();
+    if (before !== state || project.musicalState.bpm !== before.bpm || ws?.readyState !== WebSocket.OPEN) {
+      throw new Error('The session changed. Try the tempo again.');
+    }
+    project.musicalState.bpm = bpm;
+    const result = await fetch('/api/session/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(project),
+    });
+    if (!result.ok || !(await result.json()).ok) throw new Error('Unable to change tempo.');
+  } catch (err) {
+    interimCaption.textContent = err.message;
+    displayTempo(state.bpm);
+  } finally {
+    tempoSaving = false;
+    tempoSlider.disabled = ws?.readyState !== WebSocket.OPEN;
+  }
+});
+
 function renderSessionHeader() {
   if (!state) return;
+  tempoSlider.disabled = tempoSaving || ws?.readyState !== WebSocket.OPEN;
+  if (!tempoEditing) displayTempo(state.bpm);
   const chords = (state.progression || []).map((p) => p.chord).join(' → ') || 'empty';
   sessionBadge.textContent = `${state.session} · ${state.bpm} BPM · ${state.style}`;
-  btnPlay.textContent = state.playing ? '▶ Playing' : '⏸ Paused';
-  btnPlay.classList.toggle('active', Boolean(state.playing));
+  const audible = !choosingInstrument && state.playing;
+  btnPlay.textContent = audible ? '▶ Playing' : 'Play';
+  btnPlay.classList.toggle('active', Boolean(audible));
+  btnPlay.disabled = choosingInstrument && !Object.keys(state.tracks || {}).length;
 
   if (state.agyStatus?.model && modelSelect.value !== state.agyStatus.model) {
     modelSelect.value = state.agyStatus.model;
@@ -924,6 +1145,10 @@ function showVoiceEntry(entry) {
   if (!entry?.status || entry.event !== 'voice.prompt') return;
   if (Number(latestVoice.dataset.id) > entry.id) return;
   latestVoice.dataset.id = String(entry.id);
+  if (isQuietEntry(entry)) {
+    latestVoice.hidden = true;
+    return;
+  }
   const actions = formatIntentList(entry.intent);
   const outcome = entry.status === 'Applied' ? (actions || 'Applied') : entry.status;
   const words = entry.transcript ? `“${entry.transcript}”` : '';
@@ -1017,12 +1242,14 @@ function updateStreamCard(entry) {
   showVoiceEntry(entry);
   const existing = jsonLog.querySelector(`[data-entry-id="${entry.id}"]`);
   if (existing) {
-    existing.replaceWith(createLogCard(entry));
+    if (entry.event === 'voice.prompt' && isQuietEntry(entry)) existing.remove();
+    else existing.replaceWith(createLogCard(entry));
     fitLog();
   }
 }
 
 function renderStreamLog(entries) {
+  entries = entries.filter(entry => entry.event !== 'voice.prompt' || !isQuietEntry(entry));
   latestVoice.hidden = true;
   delete latestVoice.dataset.id;
   showVoiceEntry(entries.findLast(e => e.event === 'voice.prompt' && e.status));
@@ -1034,6 +1261,7 @@ function renderStreamLog(entries) {
 }
 
 function appendStreamCard(entry) {
+  if (entry.event === 'voice.prompt' && isQuietEntry(entry)) return;
   showVoiceEntry(entry);
   jsonLog.prepend(createLogCard(entry));
   while (jsonLog.children.length > 50) jsonLog.lastChild.remove();
@@ -1187,11 +1415,13 @@ function updateStatusPill() {
 }
 
 // Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
+let preserveHumTiming = false;
 const ears = new StudioEars({
   onSpeaking: (speaking) => audio.setSpeechDucking(speaking),
   getMicMode: () => micFilter.value || 'direct',
   getMicDeviceId: () => micDeviceSelect.value || micDeviceSelect.dataset.savedDevice || '',
   getBpm: () => state?.bpm || 122,
+  getTransportBeat: () => audio.state?.playing ? audio.transportBeat() : 0,
   onUploadState: ({ active, queued }) => {
     voiceUi.uploading = Boolean(active);
     voiceUi.pending = Number(queued) || 0;
@@ -1213,7 +1443,10 @@ const ears = new StudioEars({
     renderVoiceBar();
   },
   onVoiceAudio: async (blob, durationMs, signal) => {
-    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}&performance=${Number(performanceStudio.enabled)}`, {
+    if (resetting) return;
+    openingRequest = choosingInstrument;
+    const opening = choosingInstrument && !tutorials.isOpen && state?.editRevision != null ? '&opening=' + state.editRevision : '';
+    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}&performance=${Number(performanceStudio.enabled)}${opening}`, {
       method: 'POST',
       headers: { 'Content-Type': blob.type },
       body: blob,
@@ -1222,8 +1455,6 @@ const ears = new StudioEars({
     const data = await resp.json();
     if (signal.aborted) return;
     if (!resp.ok || !data.ok) throw new Error(data.error || 'Upload failed');
-    const words = data.transcript || data.response?.match(/Transcript:\s*"([^"]+)"/i)?.[1];
-    displayTranscript(words);
     showCommandReply(data);
   },
   onLevel: displayVoiceStatus,
@@ -1281,15 +1512,29 @@ const ears = new StudioEars({
     sendWs({ type: 'pitch_preview', ...noteObj });
   },
   onHumFinished: (notes) => {
-    interimCaption.textContent = `Sending ${notes.length} hummed notes to the studio…`;
+    if (!notes.length || !state || ws?.readyState !== WebSocket.OPEN) return;
+    const previous = state.tracks.topLine;
+    if (previous?.notes?.length) {
+      sendWs({ type: 'direct_tool', tool: 'session_save_take', args: { description: 'Before new hummed lead' } });
+    }
+    const instrument = previous?.inst || 'grand_piano';
+    // These are the pitches the mic just captured. Send them directly,
+    // without a second interpretation or snapping a sung accidental to key.
     sendWs({
-      type: 'voice_prompt',
-      transcript: `Transcribe my hummed melody (${notes.length} notes) onto topLine.`,
-      source: 'vocal_pitch_engine',
-      humNotes: notes,
+      type: 'direct_tool', tool: 'transcribe_vocal_melody',
+      args: { notes, track: 'topLine', instrument, snapToKey: false, preserveTiming: true },
     });
+    if (!preserveHumTiming && notes.some(n => !Number.isInteger(n.startBeat * 4) || !Number.isInteger(n.durationBeats * 4))) {
+      // Earlier servers snap transcription to sixteenths. Their piano roll
+      // already accepts exact beat positions, including on a running session.
+      const loop = (state.bars || 4) * 4;
+      const performed = notes.map(n => ({ ...n, startBeat: n.startBeat % loop }));
+      sendWs({ type: 'direct_tool', tool: 'compose_edit_notes', args: { track: 'topLine', notes: performed } });
+    }
+    const caption = `Hummed lead · ${notes.length} notes · ${instrument.replaceAll('_', ' ')}`;
+    interimCaption.textContent = caption;
     setTimeout(() => {
-      if (interimCaption.textContent.startsWith('Sending')) interimCaption.textContent = '';
+      if (interimCaption.textContent === caption) interimCaption.textContent = '';
     }, 3500);
   },
   onVocalStatus: (active, label) => {
@@ -1300,9 +1545,11 @@ const ears = new StudioEars({
     updateStatusPill();
   },
   onVocalFinished: async (blob, { bars }) => {
+    const generation = sessionGeneration;
     try {
       interimCaption.textContent = '🎤 Aligning vocal take to loop…';
       await audio.setVocalAudioBlob(blob, { bars, latencyCompMs: 45 });
+      if (generation !== sessionGeneration) return;
       sendWs({
         type: 'direct_tool',
         tool: 'vocals_register_take',
@@ -1342,11 +1589,13 @@ function cancelVocalCountIn() {
 }
 
 async function toggleMicMode(toggle) {
+  const generation = sessionGeneration;
   cancelVocalCountIn();
   micOpening = true;
   syncMicControls();
   try {
     await ensureAudioUnlocked();
+    if (generation !== sessionGeneration) return;
     await toggle();
     updateStatusPill();
   } catch (err) {
@@ -1500,6 +1749,7 @@ btnVocal.addEventListener('click', async () => {
     if (request.signal.aborted) return;
     await ears.prepareVocalStream(request.signal);
     if (request.signal.aborted) return;
+    if (choosingInstrument) enterProject();
     if (!state?.playing) {
       sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
     }
@@ -1540,7 +1790,8 @@ presetSelect.addEventListener('change', async () => {
   if (!id) return;
   await ensureAudioUnlocked();
   try {
-    await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: 'POST' });
+    const res = await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: 'POST' });
+    if (res.ok) enterProject();
   } finally {
     presetSelect.value = '';
   }
@@ -1605,6 +1856,7 @@ projectFileInput.addEventListener('change', async () => {
       body: text,
     });
     const res = await resp.json();
+    if (res.ok) enterProject();
     interimCaption.textContent = res.ok
       ? `📂 Loaded project: ${res.session} (${res.bpm} BPM)`
       : `Import error: ${res.error}`;
@@ -1855,6 +2107,7 @@ document.querySelectorAll('.chip').forEach((chip) => {
 });
 
 btnPlay.addEventListener('click', async () => {
+  if (choosingInstrument) return resumeProject.click();
   await ensureAudioUnlocked();
   sendWs({
     type: 'direct_tool',
@@ -1895,6 +2148,10 @@ takesSelect.addEventListener('change', async () => {
   if (!name) return;
   await ensureAudioUnlocked();
   sendWs({ type: 'direct_tool', tool: 'session_restore_take', args: { name } });
+  if (choosingInstrument) {
+    choosingInstrument = false;
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
+  }
   takesSelect.value = '';
 });
 
@@ -1914,8 +2171,8 @@ btnProject.addEventListener('click', toggleProjectionMode);
 statusPill.addEventListener('click', toggleProjectionMode);
 
 btnClear.addEventListener('click', () => {
-  cancelVocalCountIn();
-  sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true } });
+  if (tutorials.isOpen) tutorials.toggle(false);
+  startOver();
 });
 
 modelSelect.addEventListener('change', () => {
@@ -2064,15 +2321,13 @@ function renderSetupStatus(info) {
   if (ws?.readyState === WebSocket.OPEN) updateStatusPill();
 }
 
-async function refreshSetupStatus({ autoOpenIfNeeded = false } = {}) {
+async function refreshSetupStatus() {
   try {
     const info = await fetch('/api/setup/status').then((r) => r.json());
     renderSetupStatus(info);
 
-    // A late setup check must not cover a working local voice session.
-    if (autoOpenIfNeeded && !setupDismissed && !info.ready && !info.agyStarting && !canUseLocalVoice(info)) {
-      setupModal.classList.remove('hidden');
-    }
+    // Local instrument choices work without a configured composer.
+    // Keep Setup available in the toolbar without interrupting a selection.
     return info;
   } catch {
     return null;
@@ -2085,7 +2340,6 @@ function openSetupModal() {
 }
 
 function closeSetupModal() {
-  setupDismissed = true;
   setupModal.classList.add('hidden');
 }
 
@@ -2252,6 +2506,7 @@ window.addEventListener('keydown', async (e) => {
   if (e.repeat && ['m', 'h', 'v'].includes(e.key.toLowerCase())) return;
   if (e.key === 'Escape' && cancelVocalCountIn()) return;
   if (e.code === 'Space' || e.key === ' ') {
+    if (!e.shiftKey && e.target?.closest?.('#starter button, #btn-clear, #tutorial-panel button, #btn-tutorial')) return;
     e.preventDefault();
     if (e.repeat) return;
     if (e.shiftKey) {
@@ -2310,4 +2565,4 @@ connectWs();
 loadStarterPresetsList();
 animate();
 // Check local agy CLI health shortly after load (gives agy ~2.5s to finish initial handshake)
-setTimeout(() => refreshSetupStatus({ autoOpenIfNeeded: true }), 2600);
+setTimeout(refreshSetupStatus, 2600);

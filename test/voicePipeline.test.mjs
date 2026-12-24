@@ -118,6 +118,12 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
   });
 
   it('cleans noise labels and silence hallucinations without rewriting musical requests', () => {
+    for (const text of ['Mm.', 'Mmm...', 'Uh-huh.', 'Hm, hm.', 'um…', '[noise] Mm.', '(humming)', '…']) {
+      assert.equal(cleanTranscriptOutput(text), '', text);
+    }
+    for (const text of ['Stop.', 'Mute.', 'Undo', 'Um, add a bass line.', 'Hum this', 'A', 'M']) {
+      assert.equal(cleanTranscriptOutput(text), text);
+    }
     assert.equal(cleanTranscriptOutput('(gasping) [BLANK_AUDIO] (silence)'), '');
     assert.equal(cleanTranscriptOutput('Thanks for watching!'), '');
     assert.equal(cleanTranscriptOutput('Thank you for watching.'), '');
@@ -284,6 +290,73 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(streamEvents.length, 1);
     assert.equal(streamEvents[0].event, 'voice.prompt');
     assert.equal(streamEvents[0].intent.action, 'chatter.ignored');
+  });
+
+  it('requires sustained voice confidence before showing speech or ducking playback', () => {
+    const segments = new SpeechSegments(48000, true);
+    const signal = new Float32Array(1536).fill(0.06);
+    const quiet = new Float32Array(1536);
+    for (let i = 0; i < 240; i++) {
+      // A loud background with one isolated high score every 12 frames.
+      assert.equal(segments.push(signal, i % 12 ? 0.22 : 0.95), null);
+      assert.equal(segments.speaking, false);
+      assert.equal(segments.duckCandidate, false);
+    }
+    for (let i = 0; i < 6; i++) segments.push(i % 2 ? signal : quiet, 0.94);
+    assert.equal(segments.speaking, true);
+    for (let i = 0; i < 24; i++) assert.equal(segments.push(quiet, 0.01), null);
+    assert.ok(segments.push(quiet, 0.01));
+    assert.equal(segments.speaking, false);
+  });
+
+  it('keeps performed timing across a loop boundary and defaults other transcriptions to the grid', () => {
+    const ears = new StudioEars({ getBpm: () => 120 });
+    const session = new StudioSession();
+    ears.humStartBeat = session.state.bars * 4 - 0.05;
+    ears.humStartTime = 1000;
+    ears.currentNoteStart = 1081;
+    ears.currentMidi = 60;
+    ears.humLevel = 0.1;
+    ears._commitCurrentNote(1278);
+    const notes = ears.capturedNotes;
+    const take = session.transcribeVocalMelody({ notes, preserveTiming: true, snapToKey: false });
+    assert.equal(take.notes[0].startBeat, 0.112);
+    assert.equal(take.notes[0].durationBeats, 0.394);
+    const regular = session.transcribeVocalMelody({ notes });
+    assert.equal(regular.notes[0].startBeat, 0);
+    assert.equal(regular.notes[0].durationBeats, 0.5);
+  });
+
+  it('discards an unfinished hum and stops the microphone when cancelled', () => {
+    let stopped = 0;
+    const ears = new StudioEars({ onHumFinished: () => assert.fail('cancelled hum was submitted') });
+    ears.micStream = { getTracks: () => [{ stop: () => stopped++ }] };
+    ears.humActive = true;
+    ears.capturedNotes = [{ midi: 60 }];
+    ears.stopHum(false);
+    assert.equal(stopped, 1);
+    assert.equal(ears.humActive, false);
+    assert.deepEqual(ears.capturedNotes, []);
+  });
+
+  it('preserves a held hum across pitch dropouts, with the original onset, end and dynamics', () => {
+    function capture(level) {
+      const ears = new StudioEars({ getBpm: () => 120 });
+      ears.humStartBeat = 3.25;
+      ears.humStartTime = 1000;
+      for (const ms of [1000, 1060, 1200, 1230, 1260, 1340, 1390, 1440, 1500, 1600]) {
+        const pitch = ms === 1230 || ms >= 1500 ? null : ms === 1340 || ms === 1390 ? 440 : 220;
+        ears._trackHum(pitch, ms, level);
+      }
+      assert.equal(ears.capturedNotes.length, 1);
+      const [note] = ears.capturedNotes;
+      assert.equal(note.midi, 57);
+      assert.equal(note.startBeat, 3.25);
+      assert.equal(note.durationMs, 500);
+      assert.equal(note.durationBeats, 1);
+      return note.velocity;
+    }
+    assert.ok(capture(0.035) < capture(0.12));
   });
 
   it('tracks the hummed pitch instead of later multiples of the fundamental period', () => {

@@ -149,7 +149,7 @@ export class StudioSession extends EventEmitter {
       swing: 0.16,
       humanize: 0.35,
       drumFill: true,
-      playing: true,
+      playing: false,
       playMode: 'loop', // 'loop' | 'arrangement'
       activeSection: 'Main',
       arrangementIndex: -1,
@@ -315,7 +315,9 @@ export class StudioSession extends EventEmitter {
   getSnapshot() {
     return {
       ...this.state,
+      editRevision: this.nextSnapshotId,
       elapsed: this.elapsedLabel(),
+      tempoKeepsNotes: true,
       history: this.getHistorySummary(),
       streamLog: this.streamLog.slice(-60),
     };
@@ -472,6 +474,42 @@ export class StudioSession extends EventEmitter {
   }
 
   // === DAW TOOL IMPLEMENTATIONS ===
+
+  startInstrument(text, revision) {
+    const command = String(text).trim().toLowerCase().replace(/[.,!?]+$/, '').replace(/\s+/g, ' ');
+    const hasProject = Object.keys(this.state.tracks).length || Object.keys(this.state.sections).length;
+    if (revision !== this.nextSnapshotId) {
+      return { ok: false, error: 'The project changed. Choose again or resume it.' };
+    }
+    if (hasProject && /^(play|resume|continue)( the)?( last| saved)?( music| song| project)?$/.test(command)) {
+      this.sessionControl({ playing: true });
+      return { ok: true, response: 'Resumed project.' };
+    }
+    const choice = /^(?:please )?(?:(?:add|play|give me|bring in|start with|start off with) )?(?:a |an |the |some )?(drums?|drum beat|beat|(?:(?:upright|double|acoustic|synth) )?bass(?: ?line)?|piano|grand piano|chords|strings|guitar|acoustic guitar|nylon guitar|organ|(?:synth )?arp(?:eggiator)?)$/.exec(command)?.[1];
+    if (!choice) return { ok: false, error: 'Name one instrument to start, or choose a button.' };
+
+    // Build in isolation. Only commit a successful choice, as one undo step.
+    const fresh = new StudioSession();
+    for (const key of ['session', 'bpm', 'bars', 'window', 'style', 'swing', 'humanize', 'visuals']) {
+      fresh.state[key] = structuredClone(this.state[key]);
+    }
+    const electronic = ['techno', 'house', 'hip-hop'].includes(fresh.state.style);
+    if (/drum|beat/.test(choice)) fresh.generateDrums({ drumKit: electronic ? '909' : 'acoustic_disco' });
+    else if (choice.includes('bass')) fresh.generateBassline({ instrument: choice.startsWith('synth') ? 'synth_bass' : 'upright_bass' });
+    else if (choice.includes('arp')) fresh.generateArp();
+    else if (choice.includes('guitar')) fresh.generateHarmony({ track: 'guitar', instrument: 'nylon_guitar' });
+    else if (choice === 'strings') fresh.generateHarmony({ track: 'strings', instrument: 'studio_strings' });
+    else if (choice.includes('piano')) fresh.generateHarmony({ track: 'piano', instrument: 'grand_piano' });
+    else fresh.generateHarmony({ instrument: choice === 'organ' ? 'organ' : 'disco_piano' });
+
+    const saved = hasProject ? this.saveTake({ description: 'Before starting with ' + choice }).take : null;
+    this.pushHistory('Start with ' + choice);
+    this.applyMusicalState(fresh.captureMusicalState());
+    this.state.playing = true;
+    this.logStreamEvent({ event: 'tool.call', intent: fresh.streamLog.at(-1).intent });
+    this.emitState();
+    return { ok: true, response: 'Started with ' + choice + '.' + (saved ? ' Previous project saved as ' + saved.name + '.' : '') };
+  }
 
   generateHarmony({ instrument = 'disco_piano', track = 'harmony', style, voicing } = {}) {
     this.pushHistory(`Generate harmony (${instrument})`);
@@ -727,10 +765,16 @@ export class StudioSession extends EventEmitter {
     const tracks = Object.values(this.state.tracks).filter(t => Object.hasOwn(profiles, t.role));
     if (!tracks.length) return { ok: false, error: 'Add a track first.' };
     this.pushHistory('Clean mix');
+    const layers = tracks.filter(track => track.role === 'harmony');
     for (const tr of tracks) {
       const [trim, gain, pan, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain] = profiles[tr.role];
       Object.assign(tr, { gain, pan });
-      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive: 0.01, chorus: 0 };
+      if (tr.role === 'harmony' && layers.length > 1) {
+        tr.pan = 0.68 * layers.indexOf(tr) / (layers.length - 1) - 0.34;
+        tr.gain /= Math.sqrt(layers.length);
+      }
+      const drive = tr.role === 'bass' ? 0.16 : 0.01;
+      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive, chorus: 0 };
     }
     this.logStreamEvent({ event: 'tool.call', intent: { action: 'compose.clean_mix' } });
     this.emitState();
@@ -811,6 +855,7 @@ export class StudioSession extends EventEmitter {
     track = 'topLine',
     instrument = 'grand_piano',
     snapToKey = true,
+    preserveTiming = false,
   } = {}) {
     this.pushHistory(`Transcribe melody (${track})`);
     const quantized = quantizeTranscribedNotes(
@@ -819,6 +864,7 @@ export class StudioSession extends EventEmitter {
       this.state.bpm,
       this.state.session,
       snapToKey,
+      preserveTiming,
     );
     const tr = this.ensureTrack(track, {
       role: 'lead',
@@ -923,10 +969,15 @@ export class StudioSession extends EventEmitter {
       }
     }
     if (
-      (bpm || key || bars || typeof swing === 'number' || typeof humanize === 'number' || typeof drumFill === 'boolean') &&
+      (key || bars || typeof swing === 'number' || typeof humanize === 'number' || typeof drumFill === 'boolean') &&
       Object.keys(this.state.tracks).length > 0
     ) {
       this.regenerateDerivedTracks();
+    } else if (typeof bpm === 'number' && bpm >= 50 && bpm <= 200) {
+      // A tempo change rescales time. It must not recompose hand-edited parts.
+      for (const track of Object.values(this.state.tracks)) {
+        for (const note of track.notes || []) note.dur = formatDur(note.durationBeats, this.state.bpm);
+      }
     }
     this.refreshVisualEnergy();
     const intent = {

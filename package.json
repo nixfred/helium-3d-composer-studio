@@ -10,6 +10,8 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@ricky0123/vad-web": "0.0.31",
+    "onnxruntime-web": "1.31.1",
     "three": "^0.172.0",
     "ws": "^8.18.0"
   }

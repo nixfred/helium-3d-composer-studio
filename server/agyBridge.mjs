@@ -563,7 +563,7 @@ export class AgyBridge {
     return null;
   }
 
-  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false } = {}) {
+  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false, openingRevision } = {}) {
     const recordPrompt = (fields) => micEntry
       ? this.session.updateMicPrompt(micEntry, { ...fields, status: 'Working' })
       : this.session.logStreamEvent(fields);
@@ -589,6 +589,18 @@ export class AgyBridge {
       transcript,
       ...(humNotes ? { notes: humNotes } : {}),
     });
+
+    if (openingRevision !== undefined && !humNotes) {
+      this.session.setActivePromptEventId(streamEntry.id);
+      try {
+        const result = this.inFlight || this.queue.length
+          ? { ok: false, error: 'The composer is busy. Wait for it to finish, then choose an instrument.' }
+          : this.session.startInstrument(transcript, openingRevision);
+        return Promise.resolve({ direct: true, started: result.ok, response: result.response || result.error });
+      } finally {
+        this.session.setActivePromptEventId(null);
+      }
+    }
 
     if (quickVoice && !this.inFlight && !this.queue.length) {
       const run = Array.isArray(humNotes) && humNotes.length

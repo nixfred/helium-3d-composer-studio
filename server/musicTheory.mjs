@@ -1091,7 +1091,7 @@ export function generateDrumNotes(totalBars, bpm, style = 'disco', grooveOpts = 
   });
 }
 
-export function quantizeTranscribedNotes(rawNotes, totalBars, bpm, keyStr, snapToKey = true) {
+export function quantizeTranscribedNotes(rawNotes, totalBars, bpm, keyStr, snapToKey = true, preserveTiming = false) {
   const totalBeats = totalBars * 4;
   const out = [];
   let cursor = 0;
@@ -1117,12 +1117,10 @@ export function quantizeTranscribedNotes(rawNotes, totalBars, bpm, keyStr, snapT
       else if (item.beat === '1/16') durBeats = 0.25;
       else durBeats = 0.5;
     }
-    // Quantize duration to nearest 1/16th (minimum 0.25 beat)
-    durBeats = Math.max(0.25, Math.round(durBeats * 4) / 4);
-
-    let startBeat = Number.isFinite(Number(item.startBeat))
-      ? Math.round(Number(item.startBeat) * 4) / 4
-      : cursor;
+    // Only explicit performance capture bypasses the usual sixteenth grid.
+    durBeats = preserveTiming ? Math.max(0.125, durBeats) : Math.max(0.25, Math.round(durBeats * 4) / 4);
+    let startBeat = Number.isFinite(Number(item.startBeat)) ? Number(item.startBeat) : cursor;
+    startBeat = preserveTiming ? Math.round(startBeat * 1000) / 1000 : Math.round(startBeat * 4) / 4;
     startBeat = ((startBeat % totalBeats) + totalBeats) % totalBeats;
 
     out.push(makeNoteEvent(midi, startBeat, durBeats, bpm, Number(item.velocity) || 0.88));

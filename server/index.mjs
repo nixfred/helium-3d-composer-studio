@@ -30,6 +30,12 @@ const VOICE_TMP_DIR = path.join(ROOT_DIR, '.voice_tmp');
 const SESSIONS_DIR = path.join(ROOT_DIR, '.studio-sessions');
 const AUTOSAVE_FILE = path.join(SESSIONS_DIR, 'latest.helium.json');
 const THREE_BUILD_DIR = path.join(ROOT_DIR, 'node_modules', 'three', 'build');
+// Keep the detector entirely local. Only these three package assets are public.
+const VOICE_ASSETS = new Map([
+  ['/vendor/ort.wasm.bundle.min.mjs', 'onnxruntime-web/dist/ort.wasm.bundle.min.mjs'],
+  ['/vendor/ort-wasm-simd-threaded.wasm', 'onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'],
+  ['/vendor/silero_vad_v6.onnx', '@ricky0123/vad-web/dist/silero_vad_v6.onnx'],
+]);
 
 fs.mkdirSync(VOICE_TMP_DIR, { recursive: true });
 fs.mkdirSync(SESSIONS_DIR, { recursive: true });
@@ -46,6 +52,7 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -55,12 +62,8 @@ const MIME_TYPES = {
 
 const session = new StudioSession();
 session.enableAutoSave(AUTOSAVE_FILE);
-if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE) {
-  if (fs.existsSync(AUTOSAVE_FILE)) {
-    session.restoreAutoSave(AUTOSAVE_FILE);
-  } else {
-    session.loadPreset('afterhours-techno');
-  }
+if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE && fs.existsSync(AUTOSAVE_FILE)) {
+  session.restoreAutoSave(AUTOSAVE_FILE);
 }
 const agyBridge = new AgyBridge(session, {
   cwd: ROOT_DIR,
@@ -327,6 +330,7 @@ const server = http.createServer(async (req, res) => {
             }
             const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
               quickVoice: localCfg.quickVoice === true || url.searchParams.get('performance') === '1',
+              openingRevision: url.searchParams.has('opening') ? Number(url.searchParams.get('opening')) : undefined,
               source: `local_stt:${localRes.backend}`,
               micEntry,
             });
@@ -401,6 +405,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 3. Serve bundled Three.js module cleanly without CDN dependency
+  if (VOICE_ASSETS.has(url.pathname)) {
+    serveFile(res, path.join(ROOT_DIR, 'node_modules', VOICE_ASSETS.get(url.pathname)));
+    return;
+  }
   if (url.pathname === '/vendor/three.module.js') {
     serveFile(res, path.join(THREE_BUILD_DIR, 'three.module.js'));
     return;
@@ -447,7 +455,7 @@ session.on('export_request', (reqInfo) => broadcast({ type: 'export_request', da
 
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify({
-    type: 'state', data: session.getSnapshot(),
+    type: 'state', data: session.getSnapshot(), preserveHumTiming: true,
     defaultMicMode: localCfg.defaultMicMode, quickVoice: localCfg.quickVoice,
   }));
 
@@ -465,6 +473,7 @@ wss.on('connection', (ws) => {
       try {
         const res = await agyBridge.sendVoicePrompt(transcript, {
           source: msg.source || 'voice_engine',
+          openingRevision: msg.openingRevision,
           humNotes: msg.humNotes || null,
           quickVoice: msg.performance === true || localCfg.quickVoice === true,
         });

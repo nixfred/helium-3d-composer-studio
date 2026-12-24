@@ -1,9 +1,28 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { TUTORIAL_SONGS } from '../public/tutorials.js';
+import { StudioTutorials, TUTORIAL_SONGS } from '../public/tutorials.js';
 import { isCasualChatter } from '../server/agyBridge.mjs';
 
 describe('Interactive Song Tutorials', () => {
+  it('prepares a new session and opens the first prompt even after completing steps', () => {
+    let prepared;
+    const panel = { querySelector: () => null };
+    const tutorial = new StudioTutorials(panel, { onClearSession: song => { prepared = song; } });
+    tutorial.render = () => {};
+    for (const song of TUTORIAL_SONGS) {
+      tutorial.progress[song.id] = { completed: [0, 1] };
+      tutorial.stepIndex = 3;
+      tutorial.selectSong(song.id);
+      assert.equal(prepared, song);
+      assert.equal(tutorial.getActiveSong(), song);
+      assert.equal(tutorial.stepIndex, 0);
+      assert.deepEqual(tutorial.progress[song.id].completed, [0, 1]);
+    }
+    tutorial.onClearSession = () => false;
+    tutorial.selectSong(TUTORIAL_SONGS[0].id);
+    assert.equal(tutorial.getActiveSong(), TUTORIAL_SONGS.at(-1));
+  });
+
   it('defines 6 very different songs with unique ids, styles, keys, and BPMs', () => {
     assert.equal(TUTORIAL_SONGS.length, 6);
 

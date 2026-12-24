@@ -29,9 +29,11 @@ Choose **Track sounds** for the original patches, effects and electronic kick la
 
 ## Perform a loop
 
+**Start Over** silences scheduled notes and effects, stops capture, saves the current project as a take when populated and returns to the instrument chooser. **Undo** recovers the previous tracks. Opening **Tutorial** stops playback. Picking a lesson saves the previous project, clears the arrangement and opens the first prompt at the lesson's key and tempo. The prompt waits for you to speak or send it. Completion badges are kept until you choose **Start Fresh** in a lesson.
+
 Click **Perform** or choose **Continue Offline** during setup. The transport and projects are shared with the regular studio. Quick commands run locally when the composer queue is idle. Other requests still use the configured composer. For local speech recognition, choose **Local Fast STT Only** and set up a supported recognizer. Auto mode can send audio to the native provider.
 
-1. Choose **70s Disco in D minor** in Presets for a complete loop. To build from silence on first launch, undo the initial techno preset instead.
+1. The studio opens in silence. Pick a first instrument, type its name or tap Space and say “Add drums”. Resume keeps the saved project. Choosing a new instrument stores the previous project as a take before starting a new loop. A different tab stays silent until you explicitly start playback there.
 2. Click the suggested phrases or type them. Try “We want some chords”, “Switch to organ”, “Bring in a bass line”, “Add drums” and “Add a sparkling arp”. Space starts listening.
 3. Press **H** to hum and **H** again to finish. Select the lead in the loop view. Drag a note horizontally in sixteenth-note steps or vertically in semitones. Click empty space or move the slider to cue the local transport. **F** projects the parts as lanes moving toward you.
 4. Press **V** and sing after the count-in. Select **Tune to key**, **Harmony** or **Vocoder**, or say “Tune vocals”, “Harmony vocals”, “Vocoder vocals” or “Dry vocals”. The next loop after processing uses the new sound. Tuning works best on a single clear voice. Harmony adds a diatonic third. Original keeps the normal vocal mixer chain.
@@ -58,12 +60,12 @@ The dry microphone take stays in the recording tab. WAV mix and stem exports inc
    ```bash
    npm start
    ```
-4. Open **http://127.0.0.1:4321** in your browser. If `agy` is not found or not signed in yet, an **Initial Setup Screen** will open automatically so you can verify `agy` / `ffmpeg` status or link a custom local `agy` binary path (stored locally in gitignored `.studio-config.json`). You can also reopen it anytime via **⚙ Setup** in the top bar.
+4. Open **http://127.0.0.1:4321** in your browser. The first instrument choices work immediately. Use **Setup** in the top bar for composer and microphone settings.
 5. Press Space to start listening. You can also hum with H, type a request or use the quick prompts.
 
 The studio answers only its own page and local tools such as `agy`, not other websites open in the same browser. To open it by a host name other than `localhost`, list that name in `HELIUM_ALLOWED_HOSTS` (comma-separated).
 
-New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E minor. Existing saves still load first. Undo the first load for an empty canvas or choose the song from Presets.
+The studio opens silently, including when a project is saved. Choose **Resume** to hear that project or select **Afterhours Techno** from Presets. The initial bass button uses recorded upright bass. Type “synth bass” to start with the electronic patch.
 
 ### When commands get transcribed but the music does not change
 
@@ -73,11 +75,15 @@ On a trusted host, add `"allowDawTools": true` to the existing JSON object in th
 
 ### Faster replies from `agy`
 
-By default, each request makes an MCP tool call and then waits for a written reply. To shorten that, add `"fastPath": true` to the host's local `.studio-config.json` and restart. A second `agy` process then answers with one-line commands, and the studio applies each one as soon as its line arrives. Requests that need something else, such as editing single notes, still go through MCP, and so do native audio clips and hummed melodies.
+By default, composer requests make an MCP tool call and then wait for a written reply. To shorten that, add `"fastPath": true` to the host's local `.studio-config.json` and restart. A second `agy` process then answers with one-line commands, and the studio applies each one as soon as its line arrives. Requests such as editing single notes and native audio clips still go through MCP. Hum capture sends the detected notes directly to the studio.
 
 These commands run inside the studio, so they do not need `allowDawTools`. Turning on `fastPath` is what lets the model change the session. Setup cannot turn it on, and it does not apply to Ollama.
 
 ### Local speech recognition
+
+Hands-free mode runs [Silero VAD](https://github.com/snakers4/silero-vad) in the browser using a single WebAssembly thread. The studio serves the model and runtime locally on first use. Sustained speech starts a command. Isolated sounds and filler-only results such as “Mm.” stay out of the command display. If model loading fails, the microphone falls back to level detection. Hold Space for manual capture. These checks do not change which transcription provider receives a submitted command.
+
+**Hum** uses the selected mic and follows the transport position, loudness and phrasing of the performance. It tolerates brief dropouts and octave errors. Finishing the capture sends the detected notes directly to the studio with key snapping off. Replacing an existing lead saves the previous project as a take.
 
 For a studio with open speakers, add `"defaultMicMode": "natural"` to the host's local `.studio-config.json` and restart Helium. This enables echo cancellation for browsers without a saved mic mode. Use `filtered` for noise suppression and automatic gain as well, or `direct` for headphones (the default). Each browser still chooses its own input device and can override the mode in Microphone Settings.
 
@@ -102,6 +108,8 @@ In the model selector, low and medium answer directly. High and xhigh let the mo
 Ollama does not listen to audio, so voice commands need local speech recognition such as whisper.cpp (see above). **Language you speak** in Setup sets the language for speech recognition and for the replies. Languages other than English need a multilingual model such as `ggml-large-v3-turbo-q5_0.bin`, set as `whisperModel`. For a language that is not in the list, set its two-letter code as `"language"` in `.studio-config.json`.
 
 ## Controls & Keyboard Shortcuts
+
+Drag **Tempo** to preview 50 to 200 BPM. Release to commit one undoable change. Arrow keys adjust one BPM at a time. The slider follows incoming tempo changes. Adjusting tempo leaves playback paused if it was paused and preserves note positions in beats.
 
 - Press **Space** or **M** once to listen, then speak naturally. Pause for about one second between ideas. The mic stays active between commands, including while the previous request is processing. Press the same key again to finish speaking and switch the mic off. Text fields accept spaces as usual.
 - **Escape** discards unfinished speech and queued commands. A request the server already received may still run. Closing the page or losing the studio connection releases the microphone. Listening requires a fresh gesture after reconnecting.

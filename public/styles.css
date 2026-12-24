@@ -119,6 +119,34 @@ body.projection-mode .mic-popover {
   flex-wrap: wrap;
 }
 
+.tempo-control {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px;
+  font: 11px var(--mono);
+  background: var(--glass);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  border-radius: 999px;
+}
+
+#tempo-slider {
+  width: clamp(90px, 9vw, 152px);
+  height: 23px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--cyan);
+  touch-action: pan-y;
+}
+
+#tempo-slider:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+#tempo-readout { min-width: 7ch; text-align: right; color: var(--cyan); font-weight: 700; }
+@media (max-width: 1180px) {
+  .tempo-control { padding: 2px 8px; gap: 5px; }
+  .tempo-control span { display: none; }
+}
+
 .control-group {
   display: inline-flex;
   align-items: center;
@@ -174,9 +202,57 @@ body.projection-mode .mic-popover {
   color: #fecdd3;
 }
 
+#btn-clear {
+  color: #81efd7;
+  border-color: #33675f;
+  background: #091d22;
+}
+#btn-clear:hover, #btn-clear:focus-visible { border-color: #81efd7; }
+
 .pill-select option {
   background: #0d0920;
   color: var(--text);
+}
+
+/* A silent landing page keeps the microphone and text input in their usual places. */
+#starter, .choosing-instrument .quick-chips, .choosing-instrument #json-panel,
+.choosing-instrument #tracks-rail, .choosing-instrument #performance { display: none; }
+.choosing-instrument #starter {
+  pointer-events: auto;
+  display: block;
+  align-self: center;
+  margin: auto;
+  width: min(650px, 96%);
+  text-align: center;
+  padding: clamp(12px, 3vh, 28px) 18px;
+  background: rgba(8, 10, 24, 0.94);
+  border: 1px solid #454961;
+  border-radius: 16px;
+}
+#starter h2 { font: 600 clamp(19px, 2.3vw, 27px)/1.2 system-ui, sans-serif; color: #fff; margin: 0; }
+#starter p, #starter-saved span { color: #c2c9db; font-size: 14px; line-height: 1.5; }
+#starter p { margin: 8px 0 18px; }
+#starter kbd { color: #fff; border: 1px solid #777e9a; border-radius: 4px; padding: 1px 5px; }
+#starter-parts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+#starter button {
+  border-radius: 9px; border: 1px solid #48516b; background: #161b30;
+  color: #f8fafc; padding: 11px 5px; font-size: 14px; cursor: pointer;
+}
+#starter svg { display: block; margin: 0 auto 6px; width: 30px; fill: none;
+  stroke: #71e4ef; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#starter button:hover, #starter button:focus-visible { border-color: #8fe9fa; background: #20334b; }
+#starter[aria-busy] button { opacity: 0.65; cursor: wait; }
+#starter #resume-project { margin: 15px 0 4px; padding: 8px 15px; background: transparent; color: #86f6d1; }
+#starter-saved span { display: block; font-size: 12px; }
+@media (max-width: 610px) {
+  #starter-parts { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-height: 740px) {
+  .choosing-instrument #starter { padding: 10px 14px; }
+  #starter p { margin: 4px 0 10px; }
+  #starter svg { width: 24px; margin-bottom: 2px; }
+  #starter button { padding: 7px 3px; }
+  #starter #resume-project { margin-top: 8px; }
 }
 
 /* Middle Workspace Grid */
@@ -1075,24 +1151,6 @@ body.projection-mode .mic-popover {
   50% { transform: scale(1.45); opacity: 0.6; }
 }
 
-/* Audio Start Gate Banner (Web Audio requires user gesture) */
-.audio-banner {
-  align-self: center;
-  margin-top: 12px;
-  padding: 10px 20px;
-  border-radius: 999px;
-  background: var(--action-bg);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.audio-banner.hidden {
-  display: none;
-}
-
 /* Initial Setup Modal */
 .setup-backdrop {
   position: fixed;
@@ -1897,8 +1955,44 @@ select.mixer-inst {
   overflow: hidden;
 }
 
-.tutorial-panel.hidden {
+.tutorial-panel.hidden, #tutorial-back-btn.hidden {
   display: none;
+}
+
+body.tutorial-open #starter, body.tutorial-open #json-panel { display: none; }
+body.tutorial-open .quick-chips { display: none; }
+@media (max-width: 1180px) {
+  .controls-bar .pill-btn, .controls-bar .pill-select { padding: 5px 7px; font-size: 11px; }
+  .controls-bar { gap: 4px; }
+  .controls-bar .control-group { gap: 3px; }
+  .controls-bar #midi-select { max-width: 135px; }
+}
+body.tutorial-open .tutorial-panel {
+  position: relative;
+  top: auto;
+  left: auto;
+  max-height: 100%;
+  align-self: center;
+  width: min(580px, 94%);
+  margin: 0 auto;
+  background: rgba(8, 10, 24, 0.96);
+}
+.tutorial-panel:has(.tut-song-list) .tut-song-list { display: grid; grid-template-columns: 1fr 1fr; }
+@media (max-height: 810px), (max-width: 1100px) {
+  body.tutorial-open .tutorial-panel { padding: 9px 12px; width: min(690px, 94%); gap: 5px; }
+  .tutorial-panel .tut-body, .tutorial-panel .tut-step-card { gap: 4px; }
+  .tutorial-panel .tut-topbar { padding-bottom: 4px; }
+  .tutorial-panel .tut-step-card { padding: 7px; }
+  .tutorial-panel .tut-prompt-box { gap: 3px; padding: 6px 8px; }
+  .tutorial-panel .tut-prompt-text { font-size: 12px; line-height: 1.32; }
+  .tutorial-panel .tut-step-dots { position: absolute; right: 130px; top: 46px; }
+  .tutorial-panel .tut-step-dot { width: 20px; height: 20px; }
+  .tutorial-panel .tut-step-tip { font-size: 11px; line-height: 1.2; }
+  .tutorial-panel .tut-song-card { padding: 6px 8px; }
+}
+@media (max-width: 680px) {
+  .tutorial-panel:has(.tut-song-list) .tut-song-list { grid-template-columns: 1fr; }
+  .tutorial-panel .tut-step-dots { position: static; }
 }
 
 .tut-topbar {

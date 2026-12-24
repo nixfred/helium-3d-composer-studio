@@ -106,6 +106,67 @@ const MAX_CLIP_MS = 12000;
 const MAX_MANUAL_MS = 15000;
 const HPF_CUTOFF_HZ = 85;
 
+// Only reject a whole nonverbal result. Keep “Mm, mute bass” and short
+// commands like “stop” intact, including the original punctuation.
+export function isNonverbalTranscript(text) {
+  const words = String(text ?? '').trim().toLowerCase()
+    .replace(/[\s\p{P}]+/gu, ' ').trim();
+  if (!words || /^(no speech detected|blank audio|silence|background music|humming)$/.test(words)) return true;
+  return words.split(' ').every(word => /^(?:m{2,}|h+m+h*|m+h+m*|u+h+|u+m+|e+r+m*|h+u+h+)$/.test(word));
+}
+
+// Load the model only for hands-free listening. The inference session is
+// reusable, but the recurrent state must never cross mic sessions.
+let speechModel;
+async function loadSpeechModel() {
+  const ort = await import('/vendor/ort.wasm.bundle.min.mjs');
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.proxy = false;
+  const getBytes = async name => {
+    const res = await fetch('/vendor/' + name, { signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error(name + ' unavailable');
+    return res.arrayBuffer();
+  };
+  const [wasm, model] = await Promise.all([
+    getBytes('ort-wasm-simd-threaded.wasm'), getBytes('silero_vad_v6.onnx'),
+  ]);
+  ort.env.wasm.wasmBinary = wasm;
+  const inference = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
+  return { inference, Tensor: ort.Tensor };
+}
+
+export async function createSpeechDetector() {
+  speechModel ??= loadSpeechModel().catch(error => {
+    speechModel = null;
+    throw error;
+  });
+  const { inference, Tensor } = await speechModel;
+  const sr = new Tensor('int64', [16000n], [1]);
+  let state = new Tensor('float32', new Float32Array(256), [2, 1, 128]);
+  const pcm = new Float32Array(64 + 512);
+  const input = new Tensor('float32', pcm, [1, pcm.length]);
+  return async frame => {
+    // Worklet blocks span 32 ms at the device rate. Average into 512
+    // samples at 16 kHz, keeping 64 samples of context for Silero.
+    pcm.copyWithin(0, 512);
+    let start = 0;
+    for (let i = 0; i < 512; i++) {
+      const end = Math.round((i + 1) * frame.length / 512);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += frame[j];
+      pcm[64 + i] = end > start ? sum / (end - start) : frame[start];
+      start = end;
+    }
+    const { output, stateN } = await inference.run({ input, state, sr });
+    state.dispose();
+    state = stateN;
+    const score = output.data[0];
+    output.dispose();
+    if (!Number.isFinite(score)) throw new Error('Invalid speech confidence');
+    return score;
+  };
+}
+
 // Short commands can use the local recognizer and controls without a composer.
 export function canUseLocalVoice(info) {
   return info?.quickVoice === true && info.sttFound === true &&
@@ -258,14 +319,16 @@ export class SpeechSegments {
     return this.speechFrames * FRAME_MS;
   }
 
-  push(frame) {
+  push(frame, probability = null) {
     const filtered = highPassFrame(frame, this.hpfState, this.sampleRate);
     const { rms, zcr } = computeFrameStats(filtered);
-    const startThreshold = Math.min(0.020, Math.max(0.0016, this.noise * 2.6));
+    const startThreshold = Math.min(0.035, Math.max(0.0024, this.noise * 3));
     const sustainThreshold = Math.max(0.0009, startThreshold * 0.45);
-    const voiced = this.speaking
-      ? (rms > sustainThreshold && zcr > 0.0015 && zcr < 0.68)
-      : (rms > startThreshold && zcr > 0.002 && zcr < 0.58);
+    const voiced = probability !== null
+      ? probability >= (this.speaking ? 0.32 : 0.65) && rms > 0.00055
+      : this.speaking
+        ? (rms > sustainThreshold && zcr > 0.0015 && zcr < 0.43)
+        : (rms > startThreshold && zcr > 0.002 && zcr < 0.30);
 
     this.lastRms = rms;
     this.lastThreshold = startThreshold;
@@ -273,19 +336,17 @@ export class SpeechSegments {
 
     if (!this.speaking) {
       if (!voiced) {
-        const clamped = Math.min(rms, 0.0075);
+        const clamped = Math.min(rms, 0.012);
         const rate = clamped < this.noise ? 0.08 : 0.018;
         this.noise += rate * (clamped - this.noise);
       }
       if (this.frames.length > PRE_ROLL_FRAMES) this.frames.shift();
-      // At least three speech frames in the last six, not isolated clicks.
+      // Confirm onset before ducking the studio or showing “Hearing you”.
       this.recent.push(Number(voiced));
-      if (this.recent.length > 6) this.recent.shift();
+      if (this.recent.length > 7) this.recent.shift();
       const recentCount = this.recent.reduce((sum, value) => sum + value, 0);
-      // Pre-duck playback as soon as 2 voiced frames appear so speaker AEC
-      // doesn't suppress the opening word of the command.
-      this.duckCandidate = recentCount >= 2;
-      if (recentCount < 3) return null;
+      this.duckCandidate = recentCount >= 4;
+      if (recentCount < 5) return null;
       this.speaking = true;
       this.speechFrames = recentCount;
     } else if (voiced) {
@@ -364,6 +425,7 @@ export class StudioEars {
     getMicFilter = () => false,
     getMicDeviceId = () => '',
     getBpm,
+    getTransportBeat = () => 0,
   }) {
     this.getMicFilter = getMicFilter;
     this.getMicMode = getMicMode || (() => (this.getMicFilter() ? 'filtered' : 'direct'));
@@ -380,6 +442,7 @@ export class StudioEars {
     this.onVocalStatus = onVocalStatus || (() => {});
     this.onVocalFinished = onVocalFinished || (() => {});
     this.getBpm = getBpm || (() => 122);
+    this.getTransportBeat = getTransportBeat;
 
     this.speechActive = false;
     this.quickVoice = false;
@@ -408,7 +471,9 @@ export class StudioEars {
     this.currentMidi = null;
     this.currentNoteStart = 0;
     this.humStartTime = 0;
-    this.stableCounter = 0;
+    this.humStartBeat = 0;
+    this.humRequest = 0;
+    this.gapStart = null;
     this.candidateMidi = null;
   }
 
@@ -462,8 +527,11 @@ export class StudioEars {
     if (session.manualFrames?.length) {
       const rate = session.ctx?.sampleRate || 48000;
       for (const frame of session.manualFrames) {
-        const ready = session.segments.push(frame);
-        if (ready) this.queueCommand(ready, rate);
+        if (session.analyze) session.analyze(frame);
+        else {
+          const ready = session.segments.push(frame);
+          if (ready) this.queueCommand(ready, rate);
+        }
       }
       session.manualFrames = [];
     }
@@ -549,7 +617,7 @@ export class StudioEars {
       };
       input.onprocessorerror = fail;
       stream.getAudioTracks().forEach((track) => track.addEventListener('ended', fail, { once: true }));
-      input.port.onmessage = ({ data }) => {
+      const consume = (data, probability = null) => {
         if (this.listener !== session) return;
         let rms = 0;
         let speaking = false;
@@ -567,7 +635,7 @@ export class StudioEars {
           }
           this.onSpeaking(true);
         } else {
-          const frames = session.segments.push(data);
+          const frames = session.segments.push(data, probability);
           rms = session.segments.lastRms;
           speaking = session.segments.speaking;
           speechMs = session.segments.speechMs;
@@ -596,6 +664,38 @@ export class StudioEars {
           deviceLabel: this.activeDeviceLabel,
           holdMode: session.holdMode,
         });
+      };
+      // Process blocks in capture order, including those received while
+      // the detector loads. A stopped or replaced listener owns no results.
+      let detector;
+      let pending = Promise.resolve();
+      let backlog = 0;
+      session.analyze = data => {
+        if (backlog >= 125) return; // cap buffered input at four seconds
+        backlog++;
+        pending = pending.then(async () => {
+          backlog--;
+          if (this.listener !== session) return;
+          let probability = null;
+          if (detector !== null) {
+            try {
+              detector ??= await createSpeechDetector();
+              if (this.listener !== session) return;
+              probability = await detector(data);
+            } catch (err) {
+              detector = null;
+              if (this.listener !== session) return;
+              console.warn('Speech detector unavailable', err);
+              this.onInterim('Using basic mic detection. Hold Space for push-to-talk.');
+            }
+          }
+          consume(data, probability);
+        }).catch(fail);
+      };
+      input.port.onmessage = ({ data }) => {
+        if (this.listener !== session) return;
+        if (session.holdMode) consume(data);
+        else session.analyze(data);
       };
       session.source = ctx.createMediaStreamSource(stream);
       session.source.connect(input);
@@ -705,12 +805,16 @@ export class StudioEars {
     this.capturedNotes = [];
     this.currentMidi = null;
     this.candidateMidi = null;
-    this.stableCounter = 0;
+    this.gapStart = null;
+    const request = ++this.humRequest;
 
     try {
-      this.micStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
-      });
+      const stream = await this._openMicStream({ mode: this.getMicMode(), deviceId: this.getMicDeviceId() });
+      if (request !== this.humRequest) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      this.micStream = stream;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.micCtx = new AudioCtx();
       const source = this.micCtx.createMediaStreamSource(this.micStream);
@@ -720,43 +824,56 @@ export class StudioEars {
 
       this.humActive = true;
       this.humStartTime = performance.now();
+      this.humStartBeat = this.getTransportBeat();
+      this.humBpm = this.getBpm();
       const buf = new Float32Array(this.micAnalyser.fftSize);
 
       const loop = () => {
         if (!this.humActive) return;
         this.micAnalyser.getFloatTimeDomainData(buf);
         const hz = detectPitchHz(buf, this.micCtx.sampleRate);
-        const now = performance.now();
-
-        if (hz) {
-          const midi = hzToMidi(hz);
-          if (midi === this.candidateMidi) {
-            this.stableCounter++;
-          } else {
-            this.candidateMidi = midi;
-            this.stableCounter = 1;
-          }
-
-          if (this.stableCounter >= 3 && midi !== this.currentMidi) {
-            this._commitCurrentNote(now);
-            this.currentMidi = midi;
-            this.currentNoteStart = now;
-          }
-        } else {
-          this.stableCounter = 0;
-          if (this.currentMidi !== null && now - this.currentNoteStart > 90) {
-            this._commitCurrentNote(now);
-            this.currentMidi = null;
-          }
-        }
+        this._trackHum(hz, performance.now(), computeFrameStats(buf).rms);
 
         this.humRaf = requestAnimationFrame(loop);
       };
       loop();
     } catch (err) {
-      this.humActive = false;
+      this.stopHum(false);
       throw err;
     }
+  }
+
+  // Measure stability in milliseconds so display refresh rate cannot change
+  // the phrasing. Backdate confirmed transitions to the first matching frame.
+  _trackHum(hz, now, rms) {
+    if (!hz) {
+      this.candidateMidi = null;
+      this.gapStart ??= now;
+      if (now - this.gapStart >= 95) {
+        this._commitCurrentNote(this.gapStart);
+        this.currentMidi = null;
+      }
+      return;
+    }
+    this.gapStart = null;
+    const midi = hzToMidi(hz);
+    if (midi === this.currentMidi) {
+      this.candidateMidi = null;
+      this.humLevel += (rms - this.humLevel) * 0.18;
+      return;
+    }
+    if (midi !== this.candidateMidi) {
+      this.candidateMidi = midi;
+      this.candidateStart = now;
+      return;
+    }
+    const octaveJump = this.currentMidi !== null && Math.abs(midi - this.currentMidi) === 12;
+    if (now - this.candidateStart < (octaveJump ? 110 : 55)) return;
+    this._commitCurrentNote(this.candidateStart);
+    this.currentMidi = midi;
+    this.currentNoteStart = this.candidateStart;
+    this.humLevel = rms;
+    this.candidateMidi = null;
   }
 
   _commitCurrentNote(now) {
@@ -764,9 +881,10 @@ export class StudioEars {
     const durationMs = Math.round(now - this.currentNoteStart);
     if (durationMs < 85) return;
 
-    const bpm = this.getBpm();
+    const bpm = this.humBpm || this.getBpm();
     const startSec = Math.max(0, (this.currentNoteStart - this.humStartTime) / 1000);
-    const startBeat = Math.round(startSec * (bpm / 60) * 4) / 4;
+    const onset = this.humStartBeat + startSec * (bpm / 60);
+    const startBeat = Math.round(onset * 1000) / 1000;
     const hz = Number((440 * Math.pow(2, (this.currentMidi - 69) / 12)).toFixed(1));
     const noteObj = {
       note: midiToName(this.currentMidi),
@@ -774,6 +892,8 @@ export class StudioEars {
       hz,
       startBeat,
       durationMs,
+      durationBeats: Math.max(0.125, Math.round(durationMs * bpm / 60) / 1000),
+      velocity: Math.min(0.92, Math.max(0.36, 0.7 + 0.15 * Math.log2(Math.max(0.001, this.humLevel) / 0.08))),
       beat: durationMsToBeatLabel(durationMs, bpm),
       dur: `${(durationMs / 1000).toFixed(2)}s (${durationMs}ms)`,
     };
@@ -781,9 +901,10 @@ export class StudioEars {
     this.onHumNote(noteObj);
   }
 
-  stopHum() {
-    if (!this.humActive) return;
-    this._commitCurrentNote(performance.now());
+  stopHum(commit = true) {
+    this.humRequest++;
+    if (commit && this.humActive) this._commitCurrentNote(this.gapStart ?? performance.now());
+    this.currentMidi = null;
     this.humActive = false;
     if (this.humRaf) cancelAnimationFrame(this.humRaf);
     if (this.micStream) {
@@ -797,7 +918,7 @@ export class StudioEars {
 
     const notes = this.capturedNotes.slice();
     this.capturedNotes = [];
-    if (notes.length > 0) {
+    if (commit && notes.length > 0) {
       this.onHumFinished(notes);
     }
   }
