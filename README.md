@@ -29,7 +29,7 @@ The built-in player and WAV exports use 105 [CC0 recordings](public/samples/READ
 
 Click **Perform** or choose **Continue Offline** during setup. The transport and projects are shared with the regular studio. Quick commands run locally when the composer queue is idle. Other requests still use the configured composer. For local speech recognition, choose **Local Fast STT Only** and set up a supported recognizer. Auto mode can send audio to the native provider.
 
-1. Choose **70s Disco in D minor** in Presets for a complete loop. To build from silence on first launch, undo the initial techno preset instead.
+1. The studio opens in silence. Pick a first instrument, type its name or tap Space and say “Add drums”. Resume keeps the saved project. Choosing a new instrument stores the previous project as a take before starting a new loop. A different tab stays silent until you explicitly start playback there.
 2. Click the suggested phrases or type them. Try “We want some chords”, “Switch to organ”, “Bring in a bass line”, “Add drums” and “Add a sparkling arp”. Space starts listening.
 3. Press **H** to hum and **H** again to finish. Select the lead in the loop view. Drag a note horizontally in sixteenth-note steps or vertically in semitones. Click empty space or move the slider to cue the local transport. **F** projects the parts as lanes moving toward you.
 4. Press **V** and sing after the count-in. Select **Tune to key**, **Harmony** or **Vocoder**, or say “Tune vocals”, “Harmony vocals”, “Vocoder vocals” or “Dry vocals”. The next loop after processing uses the new sound. Tuning works best on a single clear voice. Harmony adds a diatonic third. Original keeps the normal vocal mixer chain.
@@ -56,12 +56,12 @@ The dry microphone take stays in the recording tab. WAV mix and stem exports inc
    ```bash
    npm start
    ```
-4. Open **http://127.0.0.1:4321** in your browser. If `agy` is not found or not signed in yet, an **Initial Setup Screen** will open automatically so you can verify `agy` / `ffmpeg` status or link a custom local `agy` binary path (stored locally in gitignored `.studio-config.json`). You can also reopen it anytime via **⚙ Setup** in the top bar.
+4. Open **http://127.0.0.1:4321** in your browser. The first instrument choices work immediately. Use **Setup** in the top bar for composer and microphone settings.
 5. Press Space to start listening. You can also hum with H, type a request or use the quick prompts.
 
 The studio answers only its own page and local tools such as `agy`, not other websites open in the same browser. To open it by a host name other than `localhost`, list that name in `HELIUM_ALLOWED_HOSTS` (comma-separated).
 
-New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E minor. Existing saves still load first. Undo the first load for an empty canvas or choose the song from Presets.
+The studio opens silently, including when a project is saved. Choose **Resume** to hear that project or select **Afterhours Techno** from Presets. The initial bass button uses recorded upright bass. Type “synth bass” to start with the electronic patch.
 
 ### When commands get transcribed but the music does not change
 

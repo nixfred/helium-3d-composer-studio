@@ -553,7 +553,8 @@ export class AgyBridge {
     const bass = /^(?:add|try|play|bring in) (?:an? |the |some )?(?:(upright|acoustic|double|synth) )?bass(?: ?line)?$/.exec(command);
     if (bass) {
       if (tracks.bass && tracks.bass.role !== 'bass') return null;
-      const instrument = bass[1] === 'synth' ? 'synth_bass' : bass[1] ? 'upright_bass' : tracks.bass?.inst;
+      const instrument = bass[1] === 'synth' ? 'synth_bass'
+        : bass[1] ? 'upright_bass' : (tracks.bass?.inst ?? 'upright_bass');
       return () => {
         const result = this.session.generateBassline({ instrument });
         return `Bass playing (${result.inst}, ${result.noteCount} notes).`;
@@ -562,7 +563,7 @@ export class AgyBridge {
     return null;
   }
 
-  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false } = {}) {
+  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null, micEntry, quickVoice = false, openingRevision } = {}) {
     const recordPrompt = (fields) => micEntry
       ? this.session.updateMicPrompt(micEntry, { ...fields, status: 'Working' })
       : this.session.logStreamEvent(fields);
@@ -588,6 +589,18 @@ export class AgyBridge {
       transcript,
       ...(humNotes ? { notes: humNotes } : {}),
     });
+
+    if (openingRevision !== undefined && !humNotes) {
+      this.session.setActivePromptEventId(streamEntry.id);
+      try {
+        const result = this.inFlight || this.queue.length
+          ? { ok: false, error: 'The composer is busy. Wait for it to finish, then choose an instrument.' }
+          : this.session.startInstrument(transcript, openingRevision);
+        return Promise.resolve({ direct: true, started: result.ok, response: result.response || result.error });
+      } finally {
+        this.session.setActivePromptEventId(null);
+      }
+    }
 
     if (quickVoice && !this.inFlight && !this.queue.length) {
       const run = Array.isArray(humNotes) && humNotes.length

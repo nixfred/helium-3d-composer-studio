@@ -179,6 +179,47 @@ body.projection-mode .mic-popover {
   color: var(--text);
 }
 
+/* A silent landing page keeps the microphone and text input in their usual places. */
+#starter, .choosing-instrument .quick-chips, .choosing-instrument #json-panel,
+.choosing-instrument #tracks-rail, .choosing-instrument #performance { display: none; }
+.choosing-instrument #starter {
+  pointer-events: auto;
+  display: block;
+  align-self: center;
+  margin: auto;
+  width: min(650px, 96%);
+  text-align: center;
+  padding: clamp(12px, 3vh, 28px) 18px;
+  background: rgba(8, 10, 24, 0.94);
+  border: 1px solid #454961;
+  border-radius: 16px;
+}
+#starter h2 { font: 600 clamp(19px, 2.3vw, 27px)/1.2 system-ui, sans-serif; color: #fff; margin: 0; }
+#starter p, #starter-saved span { color: #c2c9db; font-size: 14px; line-height: 1.5; }
+#starter p { margin: 8px 0 18px; }
+#starter kbd { color: #fff; border: 1px solid #777e9a; border-radius: 4px; padding: 1px 5px; }
+#starter-parts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+#starter button {
+  border-radius: 9px; border: 1px solid #48516b; background: #161b30;
+  color: #f8fafc; padding: 11px 5px; font-size: 14px; cursor: pointer;
+}
+#starter svg { display: block; margin: 0 auto 6px; width: 30px; fill: none;
+  stroke: #71e4ef; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#starter button:hover, #starter button:focus-visible { border-color: #8fe9fa; background: #20334b; }
+#starter[aria-busy] button { opacity: 0.65; cursor: wait; }
+#starter #resume-project { margin: 15px 0 4px; padding: 8px 15px; background: transparent; color: #86f6d1; }
+#starter-saved span { display: block; font-size: 12px; }
+@media (max-width: 610px) {
+  #starter-parts { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-height: 740px) {
+  .choosing-instrument #starter { padding: 10px 14px; }
+  #starter p { margin: 4px 0 10px; }
+  #starter svg { width: 24px; margin-bottom: 2px; }
+  #starter button { padding: 7px 3px; }
+  #starter #resume-project { margin-top: 8px; }
+}
+
 /* Middle Workspace Grid */
 .middle-grid {
   flex: 1;
@@ -1073,24 +1114,6 @@ body.projection-mode .mic-popover {
 @keyframes pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.45); opacity: 0.6; }
-}
-
-/* Audio Start Gate Banner (Web Audio requires user gesture) */
-.audio-banner {
-  align-self: center;
-  margin-top: 12px;
-  padding: 10px 20px;
-  border-radius: 999px;
-  background: var(--action-bg);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.audio-banner.hidden {
-  display: none;
 }
 
 /* Initial Setup Modal */
