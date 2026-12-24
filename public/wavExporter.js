@@ -164,6 +164,34 @@ export function audibleTracks(state) {
   return tracks.filter((track) => !track.muted && (!anySolo || track.solo));
 }
 
+// Starting thousands of future synth nodes at once makes browsers process
+// those connections for every earlier render quantum. Feed a single context
+// just ahead of the playhead so tails, FX, automation and sample times survive.
+export async function renderInWindows(ctx, events, endTime) {
+  events.sort((a, b) => a.time - b.time);
+  if (typeof ctx.suspend !== 'function' || typeof ctx.resume !== 'function' || events.length < 64) {
+    for (const event of events) event.schedule();
+    return ctx.startRendering();
+  }
+
+  let rendered;
+  let cursor = 0;
+  for (let boundary = 1; ; boundary++) {
+    // Leave a little lookahead for browsers that round suspend to a render quantum.
+    const last = boundary + 0.1 >= endTime;
+    while (cursor < events.length && (last || events[cursor].time < boundary + 0.1)) {
+      events[cursor++].schedule();
+    }
+    const more = cursor < events.length;
+    const paused = more ? ctx.suspend(boundary) : null;
+    if (!rendered) rendered = ctx.startRendering();
+    else await ctx.resume();
+    if (!more) return rendered;
+    await Promise.race([paused, rendered]);
+    if (ctx.state === 'closed') return rendered;
+  }
+}
+
 export async function renderSessionOffline(
   state,
   { onlyTrackName = null, loops = 1, vocalBuffer = null, vocalMeta = null, customDrumSamples = null, sampleRate = 44100 } = {},
@@ -193,6 +221,7 @@ export async function renderSessionOffline(
   renderer._setupMasterGraph(offlineCtx);
   renderer._syncDelayTempo();
 
+  const events = [];
   const tracks = audibleTracks(renderer.state).filter((t) => !onlyTrackName || t.name === onlyTrackName);
 
   for (const track of tracks) {
@@ -222,12 +251,15 @@ export async function renderSessionOffline(
       for (const note of track.notes || []) {
         const noteTime = repStart + (Number(note.startBeat) || 0) * secPerBeat;
         const durSec = Math.max(0.055, (Number(note.durationBeats) || 0.25) * secPerBeat);
-        renderer._triggerSynth(track, note, noteTime, durSec, bpm);
+        events.push({
+          time: noteTime,
+          schedule: () => renderer._triggerSynth(track, note, noteTime, durSec, bpm),
+        });
       }
     }
   }
 
-  return offlineCtx.startRendering();
+  return renderInWindows(offlineCtx, events, totalSec);
 }
 
 export function downloadMidiFile(loops = 1) {

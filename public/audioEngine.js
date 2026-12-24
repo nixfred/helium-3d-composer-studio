@@ -518,6 +518,9 @@ export class StudioAudioEngine {
     if (!this.ctx || typeof this.ctx.createGain !== 'function') return null;
     const key = track.name || 'default';
     let bus = this.trackBusses.get(key);
+    // The offline mixer is a frozen snapshot. Don't requeue the same ten
+    // automation events for every note, especially while rendering in batches.
+    if (bus && typeof this.ctx.startRendering === 'function') return bus;
     if (!bus) {
       const ctx = this.ctx;
       const input = ctx.createGain();
