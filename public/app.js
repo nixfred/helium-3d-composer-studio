@@ -597,8 +597,6 @@ function quietStudio() {
   cancelVocalCountIn();
   ears.stopSpeech(false);
   ears.stopHum(false);
-  lastHum = null;
-  humTiming.hidden = true;
   ears.stopVocalCapture(false);
   audio.silence();
   audioUnlocked = false;
@@ -722,6 +720,7 @@ const tutorials = new StudioTutorials(tutorialPanelEl, {
     syncPlayback();
     btnTutorial?.classList.toggle('active', open);
     btnTutorial?.setAttribute('aria-expanded', String(open));
+    if (open) clearHumTiming();
   },
   onSendPrompt: async (prompt) => {
     if (resetting || ws?.readyState !== WebSocket.OPEN) {
@@ -910,7 +909,6 @@ function connectWs() {
       }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
-      syncHumTiming();
       if (resetting && !state.playing && !Object.keys(state.tracks).length) {
         resetting = false;
         if (legacyPart) {
@@ -924,6 +922,7 @@ function connectWs() {
       visualizer?.updateVisualState(state.visuals);
       syncVisualsPanel(state.visuals);
       renderHistoryControls();
+      syncHumTiming();
       renderTracks();
       drawer.updateState(state);
       performanceStudio.sync();
@@ -967,9 +966,8 @@ function connectWs() {
   ws.onclose = () => {
     resetting = false;
     legacyPart = null;
-    lastHum = null;
-    humTiming.hidden = true;
     cancelVocalCountIn();
+    clearHumTiming();
     ears.stopSpeech(false);
     tempoEditing = false;
     tempoSlider.disabled = true;
@@ -1001,6 +999,8 @@ function sendWs(payload) {
     } else if (choosingInstrument) enterProject();
   }
   if (ws && ws.readyState === WebSocket.OPEN) {
+    // Retire the comparison before the cleared project comes back over the socket.
+    if (payload.tool === 'session_control' && payload.args?.clearAll) clearHumTiming();
     ws.send(JSON.stringify(payload));
   }
 }
@@ -1426,6 +1426,11 @@ function updateStatusPill() {
 // Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
 let preserveHumTiming = false;
 let lastHum = null;
+
+function clearHumTiming() {
+  lastHum = null;
+  humTiming.hidden = true;
+}
 
 // The comparison belongs to this take in this tab. Only offer it while
 // the server still has that performance, including after an undo or redo.
